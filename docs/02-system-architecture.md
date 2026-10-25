@@ -73,10 +73,10 @@ The Host Laptop acts as the **Local Private Cloud**, running on `http://localhos
 | :--- | :--- | :--- | :--- |
 | **1. Edge Capture & Wi-Fi Transfer** | `edge/camera.py` | $\le 800\text{ ms}$ | 5MP still capture + edge telemetry + Wi-Fi HTTP transfer. |
 | **2. Calibration & Homography Warp** | `backend/app/cv/warp.py` | $\le 150\text{ ms}$ | Apply lens undistortion matrix, detect 4 ArUco corners, warp to $1654 \times 2339$ (200 DPI A4), apply CLAHE lighting normalization, slice ROIs. |
-| **3. OMR & Grid Inference** | `backend/app/ml/omr.py` | $\le 250\text{ ms}$ | Batch inference via custom YOLOv8n / pixel-density verifier on MCQ and True/False ROIs. |
-| **4. Handwritten OCR Inference** | `backend/app/ml/ocr.py` | $\le 1800\text{ ms}$ | Batch inference via fine-tuned `TrOCR` (fp16/ONNX/PyTorch) on short-answer boxes and segmented essay lines. |
-| **5. Semantic Grading & Feedback** | `backend/app/ml/grading.py` | $\le 600\text{ ms}$ | Fine-tuned `DeBERTa-v3` / `SBERT` rubric similarity + keyword rubric matcher + rule-based/template feedback generator. |
-| **6. Annotation & DB Save** | `backend/app/db/` | $\le 150\text{ ms}$ | Draw bounding boxes & scores on warped image, persist to SQLite, return JSON. |
+| **3. OMR & Grid Inference** | `backend/app/ml/omr.py` | $\le 250\text{ ms}$ | Batch inference via custom YOLOv8n (`onnxruntime`) / pixel-density verifier on MCQ and True/False ROIs. |
+| **4. Handwritten OCR Inference** | `backend/app/ml/ocr.py` | $\le 1800\text{ ms}$ | Batch inference via fine-tuned `TrOCR` accelerated with **`onnxruntime` / HuggingFace `optimum`** (or fp16 PyTorch) on short-answer boxes and segmented essay lines. |
+| **5. Semantic Grading & Feedback** | `backend/app/ml/grading.py` | $\le 600\text{ ms}$ | Fine-tuned `DeBERTa-v3` / `SBERT` (`optimum` ONNX) rubric similarity + **`rapidfuzz`** fuzzy keyword matcher ($\ge 85$ ratio) + constructive feedback generator. |
+| **6. Annotation & DB Save** | `backend/app/db/` | $\le 150\text{ ms}$ | Draw modern bounding boxes & confidence pills via **`supervision` (`sv.BoxAnnotator`)**, persist unified models via **`SQLModel`** to SQLite, log telemetry via **`loguru`**, return JSON. |
 | **Total End-to-End Latency** | **Full System** | **$\approx 3.75\text{ s}$ ($\le 5.0\text{ s}$)** | Meets and exceeds the mandatory Response Time requirement. |
 
 ---

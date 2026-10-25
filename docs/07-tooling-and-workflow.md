@@ -13,10 +13,10 @@ Below is the standardized tool stack for `cap-ai-scanner` that keeps development
 We use **[`uv`](https://docs.astral.sh/uv/)** (by Astral) across the entire project instead of `pip`, `venv`, `conda`, or `poetry`.
 
 ### Why `uv`?
-- **10–100x Faster Installs:** Resolves and installs PyTorch, OpenCV, and FastAPI in seconds using a global wheel cache.
+- **10–100x Faster Installs:** Resolves and installs PyTorch, OpenCV, Supervision, and FastAPI in seconds using a global wheel cache.
 - **Strict Separation Between Edge (Pi) and Cloud (Laptop):**
-  - `edge/pyproject.toml` contains **only** lightweight packages for the Raspberry Pi ($\le 1\text{ GB}$ RAM): `fastapi`, `uvicorn`, `opencv-python-headless`, `numpy`, `requests`.
-  - `backend/pyproject.toml` contains the full AI/CV stack for the laptop: `fastapi`, `uvicorn`, `sqlalchemy`, `opencv-python-headless`, `torch`, `torchvision`, `ultralytics`, `transformers`, `sentence-transformers`, `reportlab`, `pydantic`.
+  - `edge/pyproject.toml` contains **only** lightweight packages for the Raspberry Pi ($\le 1\text{ GB}$ RAM): `fastapi`, `uvicorn`, `opencv-python-headless`, `numpy`, `pydantic-settings`.
+  - `backend/pyproject.toml` contains the full AI/CV stack for the laptop: `fastapi`, `uvicorn`, `sqlmodel`, `pydantic-settings`, `loguru`, `opencv-python-headless`, `supervision`, `rapidfuzz`, `torch`, `onnxruntime`, `optimum[onnxruntime]`, `ultralytics`, `transformers`, `sentence-transformers`, `albumentations`, `jiwer`, `scikit-learn`, `reportlab`.
 - **Deterministic Lockfiles (`uv.lock`):** Guarantees the exact same package versions work on every teammate's laptop and on exhibition day.
 - **Zero Manual `source .venv/bin/activate` Needed:** Running `uv run ...` automatically uses the correct isolated environment.
 
@@ -87,3 +87,23 @@ Instead of remembering long `uv` and `npm` commands across multiple folders, a r
 
 ### 4.5 API Inspection & Hardware Debugging: FastAPI `/docs` (Swagger UI) + `httpie`
 - FastAPI automatically serves an interactive OpenAPI dashboard at `http://localhost:8000/docs` and on the Pi at `http://<pi-ip>:8001/docs`, allowing you to test the Raspberry Pi camera and AI endpoints from any browser even before the React UI is open.
+
+---
+
+## 5. High-Leverage Helper Libraries Matrix
+
+Below is the complete reference of specialized helper libraries selected to accelerate development and meet the Capstone Design Requirements:
+
+| Library | Tier / Directory | What It Replaces | How It Helps Our Capstone Prototype |
+| :--- | :--- | :--- | :--- |
+| **`supervision`** (Roboflow) | `backend/app/cv/annotator.py` | 120+ lines of raw `cv2.rectangle` & `cv2.putText` math | Draws crisp, color-coded (`CORRECT` / `PARTIAL` / `INCORRECT`) bounding boxes and confidence pills in 4 lines of code (`sv.BoxAnnotator`, `sv.LabelAnnotator`). |
+| **`rapidfuzz`** | `backend/app/ml/grading.py` | Exact string matching (`in`) that fails on 1-char OCR slips | C++ accelerated Levenshtein fuzzy matching (`fuzz.partial_ratio >= 85`) so a slight handwriting OCR slip doesn't unfairly deduct student rubric points. |
+| **`onnxruntime` + `optimum`** | `backend/app/ml/` | Slow unoptimized CPU/GPU PyTorch Transformer loops | Accelerates `TrOCR` and `DeBERTa-v3` inference by **2.5x–4x**, keeping total scan-to-grade latency well under the mandatory **$\le 5.0\text{s}$** requirement. |
+| **`albumentations`** | `notebooks/` | Custom manual OpenCV rotation/lighting scripts | Simulates realistic 5MP OV5647 camera shadows, perspective skew, and blur in 5 lines during Colab training to boost real-world accuracy. |
+| **`jiwer` + `scikit-learn`** | `notebooks/` & `backend/app/ml/` | Manual Levenshtein/Kappa formulas | Instantly computes Character Error Rate (`CER`), Word Error Rate (`WER`), Quadratic Weighted Kappa (`QWK`), and Confusion Matrices for the **$\ge 80\%$ accuracy** rubric proof. |
+| **`sqlmodel`** | `backend/app/db/` | Separate SQLAlchemy ORM models + duplicate Pydantic schemas | Unifies database tables and FastAPI request/response validation into a single class definition, cutting backend boilerplate in half. |
+| **`loguru` + `pydantic-settings`** | `backend/app/` & `edge/` | Verbose `os.environ` & standard `logging` setup | Type-safe `.env` config loading and colorized structured logging of stage latencies (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`). |
+| **`react-zoom-pan-pinch` + Interactive SVG / `react-konva`** | `frontend/src/components/` | Static `<img>` tags with no interactivity | Enables smooth zooming/panning on the $1654 \times 2339$ exam sheet and clickable bounding boxes with `shadcn/ui` hover tooltips. |
+| **`framer-motion` (`motion`)** | `frontend/src/components/` | Abrupt DOM state swaps | Smoothly animates pipeline stage progress badges and question score cards during live grading demos. |
+| **`react-dropzone`** | `frontend/src/components/` | Plain `<input type="file">` | Provides a clean drag-and-drop exam upload zone for rapid offline testing when the Raspberry Pi is not connected. |
+

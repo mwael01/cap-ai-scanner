@@ -87,12 +87,12 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + LED Stand | Image sensing, macro focus capture, edge quality check, Wi-Fi IoT transfer |
 | **Edge Software** | Python 3.11+, `uv`, `Picamera2` / `rpicam-still`, `opencv-python-headless`, FastAPI | Lightweight camera capture & wireless transmission agent |
-| **Private Cloud Backend** | Python 3.11+, `uv`, FastAPI, Uvicorn, SQLAlchemy, SQLite | REST API, image processing orchestration, local database persistence |
-| **Computer Vision** | OpenCV (`cv2.aruco`), NumPy | Camera calibration, perspective homography warp, ROI coordinate slicing |
-| **Custom AI Models** | PyTorch, Ultralytics YOLOv8, HuggingFace Transformers (`TrOCR`, `DeBERTa-v3`), Sentence-Transformers | OMR/Tick detection, English handwriting recognition, semantic grading & feedback |
+| **Private Cloud Backend** | Python 3.11+, `uv`, FastAPI, Uvicorn, **SQLModel** (SQLAlchemy + Pydantic v2), **Pydantic-Settings**, **Loguru**, SQLite | REST API, unified DB/schema models, structured telemetry logging, local persistence |
+| **Computer Vision** | OpenCV (`cv2.aruco`), **Supervision** (Roboflow), **Albumentations**, **ReportLab**, NumPy | Camera calibration, homography warp, ROI slicing, modern bounding-box overlays & PDF generation |
+| **Custom AI Models** | PyTorch, **ONNX Runtime**, **HuggingFace Optimum**, Ultralytics YOLOv8, Transformers (`TrOCR`, `DeBERTa-v3`), Sentence-Transformers, **RapidFuzz**, **JiWER**, Scikit-Learn | Accelerated OMR/OCR/Essay inference ($\le 5.0\text{s}$), fuzzy rubric keyword matching & $\ge 80\%$ accuracy proof |
 | **Training Platforms** | Google Colab / Kaggle Notebooks (T4 GPU) | Training and fine-tuning custom weights on EMNIST/IAM/ASAP datasets |
-| **Frontend UI** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, Recharts, Lucide Icons, TanStack Query | Interactive grading dashboard, rubric builder, annotated sheet viewer & calibration charts |
-| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`just` / `Makefile`** (task runner), **`ruff`** (linter/formatter), **`pnpm`/`bun`** | Fast, reproducible multi-tier workspace management |
+| **Frontend UI** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, **React-Konva**, **react-zoom-pan-pinch**, **Framer Motion**, **React-Dropzone**, Recharts, TanStack Query | Interactive grading dashboard, zoomable SVG/Canvas bounding boxes, drag-and-drop upload & calibration charts |
+| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`just` / `Makefile`** (task runner), **`ruff`** (linter/formatter), **`pytest`** | Fast, reproducible multi-tier workspace management |
 
 ---
 

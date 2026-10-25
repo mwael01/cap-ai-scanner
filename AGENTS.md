@@ -26,8 +26,8 @@ This file provides essential architectural context, constraints, and coding conv
 
 ### 2.2 Local Private Cloud Server: Host Laptop
 - Runs inside `backend/` and `frontend/`.
-- Houses the **FastAPI** server, **SQLite** database, full **OpenCV** preprocessing/calibration pipeline, and **PyTorch / ONNX** model inference (`YOLOv8`, `TrOCR`, `DeBERTa-v3` / `SBERT`).
-- All AI inference modules must support **CPU fallback** (`device = "cuda" if torch.cuda.is_available() else "cpu"`) and batch/fp16 optimizations where supported so the system stays under the $\le 5.0\text{s}$ response time requirement.
+- Houses the **FastAPI** server, **SQLite** database (via **`SQLModel`**), full **OpenCV + `supervision`** preprocessing/calibration/annotation pipeline, and **PyTorch + `onnxruntime` / `optimum`** model inference (`YOLOv8`, `TrOCR`, `DeBERTa-v3` / `SBERT` + **`rapidfuzz`**).
+- All AI inference modules must support **CPU fallback** (`device = "cuda" if torch.cuda.is_available() else "cpu"`), **ONNX Runtime / HuggingFace `optimum`** acceleration, and batch/fp16 optimizations where supported so the system stays well under the $\le 5.0\text{s}$ response time requirement.
 
 ---
 
@@ -66,11 +66,16 @@ Keep all code strictly organized inside these top-level directories:
   - Expose common multi-service commands in a root `Justfile` / `Makefile` (e.g., `just dev`, `just backend`, `just frontend`, `just edge-mock`, `just template`, `just test`) so starting the entire exhibition stack takes a single command.
 - **Python (`edge/` & `backend/`):**
   - Use Python 3.11+ type hints everywhere (`def warp_sheet(image: np.ndarray) -> np.ndarray:`).
-  - Use **Pydantic v2** schemas for all FastAPI request/response payloads.
+  - Use **`SQLModel`** (`sqlmodel`) in `backend/app/db/` to unify SQLAlchemy ORM tables and Pydantic v2 request/response schemas in a single class definition.
+  - Use **`pydantic-settings`** for `.env` configuration and **`loguru`** for structured telemetry and error logging.
+  - Use **`supervision`** (`sv.Detections`, `sv.BoxAnnotator`, `sv.LabelAnnotator`) in `backend/app/cv/annotator.py` to draw clean, color-coded bounding boxes and confidence badges on exam sheets.
+  - Use **`rapidfuzz`** (`fuzz.partial_ratio` / `fuzz.token_set_ratio` $\ge 85$) when matching OCR transcriptions against teacher rubric keywords so 1-letter OCR slips do not unfairly penalize students.
+  - Use **`onnxruntime` / HuggingFace `optimum`** for accelerated `TrOCR` and `DeBERTa-v3` inference, and **`albumentations` + `jiwer` + `scikit-learn`** in `notebooks/` for training augmentations and $\ge 80\%$ accuracy proof metrics (CER, WER, QWK, Confusion Matrix).
   - Log timing metrics (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`, `total_ms`) on every scan response so the UI can directly prove the **Response Time** design requirement to capstone judges.
 - **Frontend (`frontend/` — React + Tailwind CSS + `shadcn/ui`):**
   - Use **React + TypeScript + Vite + Tailwind CSS + `shadcn/ui`** (Radix UI primitives) for a polished, accessible, studio-grade interface.
-  - Use **`shadcn/ui` components** (`Card`, `Tabs`, `Badge`, `Dialog`, `Sheet`, `Table`, `Slider`, `Switch`, `Tooltip`, `Progress`, `Sonner` toasts) paired with **Recharts** (or `shadcn/ui` Charts) for sensor calibration curves and AI accuracy matrices.
+  - Use **`shadcn/ui` components** (`Card`, `Tabs`, `Badge`, `Dialog`, `Sheet`, `Table`, `Slider`, `Switch`, `Tooltip`, `Progress`, `Sonner` toasts) paired with **Recharts** (`shadcn/ui` Charts) for sensor calibration curves and AI accuracy matrices.
+  - Use **Interactive SVG Overlays + `react-zoom-pan-pinch` + `react-konva`** for zoomable, clickable bounding boxes on the exam sheet, **`framer-motion` (`motion`)** for smooth stage transitions, and **`react-dropzone`** for drag-and-drop exam image uploads.
   - Use **TanStack Query (`@tanstack/react-query`)** for clean API polling (e.g., Raspberry Pi `/health` status badge) and scan mutation state management.
   - Emphasize visual clarity for exhibition judges: display real-time latency badges, confidence percentages, and side-by-side comparisons of raw scan vs. warped ROI vs. AI prediction.
 - **Graceful Degradation:**

@@ -21,8 +21,8 @@ flowchart TD
     ROI_Essay --> LineSeg["Horizontal Projection Line Slicer"]
     LineSeg --> Model_OCR
 
-    Model_OCR --> Model_AES["Model 3: Fine-Tuned DeBERTa-v3 / SBERT\n(Semantic Rubric Scorer & Feedback Generator)"]
-    Model_OMR --> Agg["Score Aggregator & Visual Annotator"]
+    Model_OCR --> Model_AES["Model 3: Fine-Tuned DeBERTa-v3 / SBERT (Optimum ONNX)\n+ RapidFuzz Keyword Scorer & Feedback Generator"]
+    Model_OMR --> Agg["Score Aggregator & Supervision Visual Annotator\n(sv.BoxAnnotator + sv.LabelAnnotator)"]
     Model_AES --> Agg
 ```
 
@@ -74,25 +74,28 @@ To satisfy this requirement thoroughly, we train/fine-tune **three task-specific
   - **Custom Capstone In-Domain Dataset:** $300\text{–}500$ handwritten lines written by team members and classmates on the actual printed exam template and photographed with the 5MP Pi Camera under the LED rig.
 - **Architecture & Fine-Tuning:**
   - **Base Checkpoint:** `microsoft/trocr-small-handwritten` (or `trocr-base-handwritten` Vision Encoder-Decoder with DeiT + RoBERTa/MiniLM).
-  - **Fine-Tuning Strategy:** Fine-tune on Colab T4 GPU using Seq2SeqTrainer (`fp16=True`, `lr=5e-5`, 10 epochs) with data augmentation (slight perspective jitter, Gaussian blur, contrast variation matching the OV5647 sensor).
-- **Evaluation Metrics for Exhibition:**
+  - **Camera Augmentation Pipeline (`albumentations`):** Applies realistic OV5647 sensor augmentations (`A.RandomBrightnessContrast`, `A.RandomShadow`, `A.Perspective`, `A.GaussianBlur`, `A.GaussNoise`) during Colab fine-tuning so the model is resilient to ambient lighting and slight paper skew.
+  - **Inference Acceleration (`onnxruntime` + HuggingFace `optimum`):** Export fine-tuned weights via `optimum-cli export onnx` (`ORTModelForVision2Seq`) to achieve **2.5x–4x faster inference** on laptop CPU/GPU, keeping OCR latency under $1.8\text{s}$.
+- **Evaluation Metrics for Exhibition (`jiwer`):**
+  - Computed automatically using **`jiwer.cer`** and **`jiwer.wer`**:
   - **Character Accuracy ($1 - \text{CER}$):** Target **$\ge 91\%$**
-  - **Exact/Fuzzy Word Accuracy ($1 - \text{WER}$ with Levenshtein spell-correction for domain vocabulary):** Target **$\ge 87\%$**
+  - **Exact/Fuzzy Word Accuracy ($1 - \text{WER}$ with `rapidfuzz` domain vocabulary normalization):** Target **$\ge 87\%$**
 
 ---
 
-### 3.3 Model 3: Semantic Short-Answer & Essay Grading (`Fine-Tuned DeBERTa-v3` / `SBERT`)
+### 3.3 Model 3: Semantic Short-Answer & Essay Grading (`Fine-Tuned DeBERTa-v3` / `SBERT` + `RapidFuzz`)
 - **Task:** Grade the OCR-extracted student answer ($T_{\text{student}}$) against the teacher's reference model answer ($T_{\text{ref}}$) and explicit rubric criteria ($R$), outputting a numerical score ($0.0\text{ to }\text{MaxPoints}$) plus constructive student feedback.
 - **Dataset:**
   - **Public Benchmark Dataset:** **ASAP-SAS (Automated Student Assessment Prize — Short Answer Scoring, STEM Science subsets)** and **Mohler Short-Answer Grading Dataset** ($\sim 15,000$ graded student responses across Biology, Chemistry, Physics, and Computer Science).
   - **Custom Capstone STEM Exam Set:** $150$ graded responses across 5 Grade 12 STEM questions annotated by two human graders according to a 4-point rubric.
 - **Architecture & Hybrid Rubric Scoring Formula:**
-  - **Fine-Tuned Cross-Encoder / Bi-Encoder:** `microsoft/deberta-v3-small` or `sentence-transformers/all-MiniLM-L6-v2` fine-tuned with Cosine Similarity / Regression loss against human rubric scores.
+  - **Fine-Tuned Cross-Encoder / Bi-Encoder (`optimum` ONNX Runtime):** `microsoft/deberta-v3-small` or `sentence-transformers/all-MiniLM-L6-v2` fine-tuned with Cosine Similarity / Regression loss against human rubric scores.
+  - **Fuzzy Rubric Keyword Matching (`rapidfuzz`):** Uses `rapidfuzz.fuzz.partial_ratio(keyword, student_text) >= 85` so a 1-letter handwriting OCR slip (e.g., `"mitochondrla"` instead of `"mitochondria"`) still awards full concept credit.
   - **Interpretable Rubric Scoring Equation:**
-    $$S_{\text{total}} = w_{\text{sem}} \cdot \text{Sim}_{\text{DeBERTa}}(T_{\text{student}}, T_{\text{ref}}) + w_{\text{kw}} \cdot \frac{|K_{\text{matched}}|}{|K_{\text{required}}|} - P_{\text{contradiction}}$$
+    $$S_{\text{total}} = w_{\text{sem}} \cdot \text{Sim}_{\text{DeBERTa}}(T_{\text{student}}, T_{\text{ref}}) + w_{\text{kw}} \cdot \frac{|K_{\text{matched\_rapidfuzz}}|}{|K_{\text{required}}|} - P_{\text{contradiction}}$$
     where:
     - $w_{\text{sem}} = 0.60$ is the semantic comprehension weight from the fine-tuned neural model,
-    - $w_{\text{kw}} = 0.40$ is the rubric concept/keyword coverage ratio (supports synonyms and lemmatization),
+    - $w_{\text{kw}} = 0.40$ is the `rapidfuzz` rubric concept/keyword coverage ratio (supports synonyms and fuzzy OCR tolerance),
     - $P_{\text{contradiction}}$ penalizes explicit negation of core scientific facts.
 - **Constructive Feedback Generator:**
   - Automatically identifies which rubric concepts were present (`matched_concepts`) and which were missed (`missing_concepts`), producing actionable feedback such as:
