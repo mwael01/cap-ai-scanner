@@ -62,14 +62,14 @@ flowchart LR
 
 ---
 
-### Stage 5: React + Tailwind CSS Exhibition Web Dashboard
-**Goal:** Build the polished, responsive visual dashboard for teachers and capstone judges.
+### Stage 5: React + Tailwind CSS + `shadcn/ui` Exhibition Web Dashboard
+**Goal:** Build the polished, responsive visual dashboard for teachers and capstone judges using `shadcn/ui`, `Recharts`, `TanStack Query`, and `react-zoom-pan-pinch`.
 - **Deliverables:**
-  1. `frontend/` — Vite + React + Tailwind CSS application.
-  2. **View 1 (Live Scanner & Grading Studio):** 1-click Pi Scan / Upload, interactive annotated exam viewer, 4-metric telemetry banner, and per-question OCR & feedback cards.
-  3. **View 2 (Answer Key & Rubric Editor):** Live rubric editing with instant `< 500ms` re-grading to demonstrate input-to-output state changes.
-  4. **View 3 (Submissions & Class Analytics):** Graded roster table, question accuracy chart, and CSV export.
-  5. **View 4 (Sensor Calibration & $\ge 80\%$ AI Proof Hub):** Interactive calibration curves and model confusion matrices for judges.
+  1. `frontend/` — Vite + React + TypeScript + Tailwind CSS + `shadcn/ui` application.
+  2. **View 1 (Live Scanner & Grading Studio):** 1-click Pi Scan / Upload, zoomable/pannable annotated exam viewer, 4-metric `shadcn/ui` telemetry banner, and per-question OCR & feedback `Accordion`/`Card` components.
+  3. **View 2 (Answer Key & Rubric Editor):** Live rubric editing (`Slider`, `Switch`, `Form`) with instant `< 500ms` re-grading to demonstrate input-to-output state changes.
+  4. **View 3 (Submissions & Class Analytics):** Graded roster `Table`, question accuracy chart (`Recharts`), and CSV export.
+  5. **View 4 (Sensor Calibration & $\ge 80\%$ AI Proof Hub):** Interactive `shadcn/ui` calibration curves and model confusion matrices for judges.
 
 ---
 

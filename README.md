@@ -86,12 +86,13 @@ flowchart LR
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
 | **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + LED Stand | Image sensing, macro focus capture, edge quality check, Wi-Fi IoT transfer |
-| **Edge Software** | Python 3.11+, `Picamera2` / `rpicam-still`, `opencv-python-headless`, FastAPI | Lightweight camera capture & wireless transmission agent |
-| **Private Cloud Backend** | Python 3.11+, FastAPI, Uvicorn, SQLAlchemy, SQLite | REST API, image processing orchestration, local database persistence |
+| **Edge Software** | Python 3.11+, `uv`, `Picamera2` / `rpicam-still`, `opencv-python-headless`, FastAPI | Lightweight camera capture & wireless transmission agent |
+| **Private Cloud Backend** | Python 3.11+, `uv`, FastAPI, Uvicorn, SQLAlchemy, SQLite | REST API, image processing orchestration, local database persistence |
 | **Computer Vision** | OpenCV (`cv2.aruco`), NumPy | Camera calibration, perspective homography warp, ROI coordinate slicing |
 | **Custom AI Models** | PyTorch, Ultralytics YOLOv8, HuggingFace Transformers (`TrOCR`, `DeBERTa-v3`), Sentence-Transformers | OMR/Tick detection, English handwriting recognition, semantic grading & feedback |
 | **Training Platforms** | Google Colab / Kaggle Notebooks (T4 GPU) | Training and fine-tuning custom weights on EMNIST/IAM/ASAP datasets |
-| **Frontend UI** | React 18, Vite, Tailwind CSS, Lucide Icons | Interactive grading dashboard, rubric builder, annotated sheet viewer |
+| **Frontend UI** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, Recharts, Lucide Icons, TanStack Query | Interactive grading dashboard, rubric builder, annotated sheet viewer & calibration charts |
+| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`just` / `Makefile`** (task runner), **`ruff`** (linter/formatter), **`pnpm`/`bun`** | Fast, reproducible multi-tier workspace management |
 
 ---
 
@@ -101,16 +102,18 @@ flowchart LR
 cap-ai-scanner/
 ├── README.md                          # Project overview & capstone alignment (this file)
 ├── AGENTS.md                          # Instructions & architecture rules for AI coding agents
+├── Justfile                           # One-command task runner (just dev, just seed, just calibrate)
 ├── docs/
 │   ├── 01-scope-and-limits.md         # Capstone boundaries, non-goals, and exhibition focus
 │   ├── 02-system-architecture.md      # Edge-to-Private-Cloud API contracts, data flow & DB schema
 │   ├── 03-hardware-and-calibration.md # 5MP camera calibration curves, macro focus & rig specs
 │   ├── 04-ai-and-cv-pipeline.md       # ArUco template, datasets, custom model training & >=80% metrics
-│   ├── 05-ui-and-ux-spec.md           # React + FastAPI web dashboard screens & workflows
-│   └── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
-├── edge/                              # (Planned) Raspberry Pi lightweight capture & validation service
-├── backend/                           # (Planned) FastAPI server, OpenCV pipeline, AI inference & SQLite
-├── frontend/                          # (Planned) React + Tailwind CSS web dashboard
+│   ├── 05-ui-and-ux-spec.md           # React + Tailwind + shadcn/ui dashboard screens & workflows
+│   ├── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
+│   └── 07-tooling-and-workflow.md     # uv workspace setup, shadcn/ui components & productivity tools
+├── edge/                              # (Planned) Raspberry Pi lightweight capture service (own pyproject.toml)
+├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
+├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard
 ├── notebooks/                         # (Planned) Colab/Kaggle training & sensor calibration notebooks
 └── templates/                         # (Planned) Printable A4 ArUco exam sheet PDFs & coordinates JSON
 ```

@@ -56,14 +56,22 @@ Keep all code strictly organized inside these top-level directories:
 
 ---
 
-## 4. Coding Standards & Best Practices
+## 4. Coding Standards, Package Management & Tooling
 
+- **Python Package & Environment Management (`uv` ONLY):**
+  - **ALWAYS use [`uv`](https://docs.astral.sh/uv/)** (`uv init`, `uv add`, `uv run`, `uv sync`) instead of raw `pip`, `poetry`, or `venv` for both `backend/` and `edge/`.
+  - Keep `edge/pyproject.toml` and `backend/pyproject.toml` **separate** so `uv sync` on the Raspberry Pi only installs lightweight edge packages (`fastapi`, `uvicorn`, `opencv-python-headless`, `numpy`) and never pulls PyTorch or Transformers.
+  - Use **`ruff`** (`uvx ruff check --fix` and `uvx ruff format`) for fast Python linting and formatting.
+- **Task Automation (`Justfile` / `Makefile`):**
+  - Expose common multi-service commands in a root `Justfile` / `Makefile` (e.g., `just dev`, `just backend`, `just frontend`, `just edge-mock`, `just template`, `just test`) so starting the entire exhibition stack takes a single command.
 - **Python (`edge/` & `backend/`):**
   - Use Python 3.11+ type hints everywhere (`def warp_sheet(image: np.ndarray) -> np.ndarray:`).
   - Use **Pydantic v2** schemas for all FastAPI request/response payloads.
   - Log timing metrics (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`, `total_ms`) on every scan response so the UI can directly prove the **Response Time** design requirement to capstone judges.
-- **Frontend (`frontend/`):**
-  - Functional React components with TypeScript or clean JSX + Tailwind CSS.
+- **Frontend (`frontend/` — React + Tailwind CSS + `shadcn/ui`):**
+  - Use **React + TypeScript + Vite + Tailwind CSS + `shadcn/ui`** (Radix UI primitives) for a polished, accessible, studio-grade interface.
+  - Use **`shadcn/ui` components** (`Card`, `Tabs`, `Badge`, `Dialog`, `Sheet`, `Table`, `Slider`, `Switch`, `Tooltip`, `Progress`, `Sonner` toasts) paired with **Recharts** (or `shadcn/ui` Charts) for sensor calibration curves and AI accuracy matrices.
+  - Use **TanStack Query (`@tanstack/react-query`)** for clean API polling (e.g., Raspberry Pi `/health` status badge) and scan mutation state management.
   - Emphasize visual clarity for exhibition judges: display real-time latency badges, confidence percentages, and side-by-side comparisons of raw scan vs. warped ROI vs. AI prediction.
 - **Graceful Degradation:**
   - If the Raspberry Pi is offline during local development or a quick test, the web UI must allow **uploading an exam image directly** from disk (`POST /api/scan/upload`) using the exact same CV + AI grading pipeline as a live Pi capture (`POST /api/scan/trigger`).

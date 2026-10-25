@@ -1,11 +1,26 @@
 # User Interface & Experience Specification (`05-ui-and-ux-spec.md`)
 
-## 1. UI Design Philosophy for Capstone Exhibition
+## 1. UI Design Philosophy & `shadcn/ui` Stack
 
-The Frontend Web Dashboard (`frontend/`, built with **React 18 + Vite + Tailwind CSS + Lucide Icons**) is the primary visual centerpiece that Capstone Judges will interact with.
+The Frontend Web Dashboard (`frontend/`, built with **React 18 + TypeScript + Vite + Tailwind CSS + `shadcn/ui` + Recharts + Lucide Icons**) is the primary visual centerpiece that Capstone Judges will interact with.
 
-It is specifically designed to satisfy **three critical Capstone constraints**:
-1. **Prove Measurable Design Requirements Live:** Real-time badges on the top bar display **Response Time ($\text{ms}$)**, **Optical Sharpness Score**, **Illumination Uniformity ($\%$)**, and **Model Confidence ($\%$)**.
+Using **`shadcn/ui`** gives our capstone prototype a sleek, modern, scientific-instrument aesthetic out of the box without spending weeks writing custom CSS primitives.
+
+### 1.1 Core `shadcn/ui` Component Mapping
+| UI Feature | `shadcn/ui` Components Used | Purpose in Capstone Exhibition |
+| :--- | :--- | :--- |
+| **Top Telemetry Header** | `Badge`, `Tooltip`, `HoverCard`, `Separator` | Displays live Raspberry Pi connection indicator, GPU/CPU mode, and hoverable stage-by-stage latency breakdown (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`). |
+| **Main Workspace Navigation** | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | Instant zero-reload switching between the 4 core views: *Live Scanner*, *Rubric Builder*, *Submissions Roster*, and *Calibration & AI Proof*. |
+| **Image Comparison & Zoom** | `Card`, `ToggleGroup`, `Slider`, `AspectRatio` | Switches seamlessly between `Raw 5MP`, `Warped A4`, and `AI Bounding Boxes` with zoom/pan controls. |
+| **Per-Question AI Breakdown** | `Accordion`, `Card`, `Progress`, `Badge`, `ScrollArea` | Displays cropped handwriting ROI, TrOCR transcription, semantic similarity progress bar, and matched/missing rubric concept pills. |
+| **Live Rubric & Key Editor** | `Form`, `Input`, `Textarea`, `Select`, `Slider`, `Switch` | Lets judges tweak keywords, semantic weights ($w_{\text{sem}}$ vs. $w_{\text{kw}}$), or MCQ answers and trigger instant re-grading. |
+| **Calibration & Accuracy Charts** | `ChartContainer`, `ChartTooltip` (`shadcn/ui` + `Recharts`) | Renders interactive Laplacian Focus vs. Distance curves, 16-zone lighting heatmaps, and AI model confusion matrices ($\ge 85\%$ accuracy). |
+| **Notifications & Feedback** | `Sonner` (Toast notifications), `Alert`, `Dialog` | Alerts the user immediately if a scan is blurry (`Focus Score < 100`), missing an ArUco corner, or completed under the $5.0\text{s}$ SLA. |
+
+---
+
+### 1.2 Three Capstone Constraints Addressed by the UI
+1. **Prove Measurable Design Requirements Live:** Real-time `shadcn/ui` `Badge` and `HoverCard` components on the top bar display **Response Time ($\text{ms}$)**, **Optical Sharpness Score**, **Illumination Uniformity ($\%$)**, and **Model Confidence ($\%$)**.
 2. **Demonstrate Input $\rightarrow$ Output State Changes Instantly:** Changing an exam sheet, covering a bubble, tilting the paper, or editing a rubric keyword immediately updates the visual overlays and calculated grade.
 3. **Resilient Dual-Trigger Workflow:** Supports both **1-Click Live Raspberry Pi Capture** (`POST /api/scan/trigger`) and **Instant Image Upload / Demo Preset Selection** (`POST /api/scan/upload`) so testing and demos never stall.
 
