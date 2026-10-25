@@ -1,0 +1,32 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Database & runtime uploads
+*.db
+*.sqlite3
+backend/data/uploads/
+backend/data/outputs/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+.DS_Store
+
+# Model weights (large binaries, unless explicitly tracked)
+*.pt
+*.onnx
+*.safetensors
+!backend/app/ml/assets/*.json
+!backend/app/cv/assets/*.npz
+
+# IDE / Environment
+.env
+.vscode/
+.idea/

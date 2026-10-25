@@ -1,0 +1,78 @@
+# AI Coding Agent Guidelines (`AGENTS.md`)
+
+This file provides essential architectural context, constraints, and coding conventions for AI coding agents (Antigravity, Cursor, Copilot, etc.) working in the `cap-ai-scanner` repository.
+
+---
+
+## 1. Project Context & Core Philosophy
+
+- **Nature of Project:** Grade 12 STEM Capstone Prototype (2026–2027), Pathway B (Educational Environment).
+- **Primary Goal:** Deliver a rock-solid, testable, portable, and visually impressive **Capstone Exhibition Prototype** that achieves **$\ge 85\%$ AI grading accuracy** (rubric minimum is $80\%$) and **$\le 5.0\text{s}$ response time**.
+- **Capstone Pragmatism Over Enterprise Over-Engineering:**
+  - **DO NOT** build complex user authentication (OAuth/JWT), multi-tenant SaaS billing, Docker/Kubernetes swarms, or complex cloud migrations.
+  - **DO** prioritize deterministic demo reliability, clean modular code, clear visual overlays (bounding boxes, confidence scores, calibration charts), and offline-first execution on the **Local Private Cloud** (laptop + SQLite) communicating over Wi-Fi with the **Raspberry Pi Edge Node**.
+
+---
+
+## 2. Hardware & Resource Constraints (CRITICAL)
+
+### 2.1 Edge Node: Raspberry Pi 3B / 3B+ / Zero 2 W ($\le 1\text{ GB}$ RAM)
+- **Memory Limit:** The Raspberry Pi has **1 GB RAM or less**.
+- **Strict Rule:** **NEVER** import or run PyTorch, Transformers, Ultralytics YOLO, or heavy deep learning frameworks in the `edge/` directory.
+- **Allowed on Edge:**
+  - Python standard library, `picamera2` (or `rpicam-still` subprocess wrapper), `opencv-python-headless` (solely for ArUco corner check, Laplacian blur check, and JPEG encoding), and `fastapi`/`uvicorn` or `requests`.
+  - Always capture still images at full sensor resolution (**$2592 \times 1944$**, 5MP 4:3 mode) for exam scans rather than 1080p video crops.
+  - Provide a **Mock Edge Mode** (`MOCK_CAMERA=true`) that serves sample exam photos from disk so development and testing can run on a laptop without the physical Raspberry Pi attached.
+
+### 2.2 Local Private Cloud Server: Host Laptop
+- Runs inside `backend/` and `frontend/`.
+- Houses the **FastAPI** server, **SQLite** database, full **OpenCV** preprocessing/calibration pipeline, and **PyTorch / ONNX** model inference (`YOLOv8`, `TrOCR`, `DeBERTa-v3` / `SBERT`).
+- All AI inference modules must support **CPU fallback** (`device = "cuda" if torch.cuda.is_available() else "cpu"`) and batch/fp16 optimizations where supported so the system stays under the $\le 5.0\text{s}$ response time requirement.
+
+---
+
+## 3. Repository Structure & Module Boundaries
+
+Keep all code strictly organized inside these top-level directories:
+
+1. `edge/` — Lightweight Raspberry Pi service:
+   - Camera interface (`Picamera2` / `rpicam-still` + fallback sample loader).
+   - Quick edge pre-check (Laplacian sharpness score + 4-ArUco marker visibility check).
+   - HTTP endpoints (`GET /health`, `GET /preview`, `POST /capture`).
+2. `backend/` — Local Private Cloud FastAPI application:
+   - `app/api/` — REST endpoints for exam templates, scanning, grading, sensor calibration, and analytics.
+   - `app/cv/` — Camera calibration loader, ArUco homography warp, ROI slicing, illumination normalization.
+   - `app/ml/` — Model wrappers for OMR/Grid detection (`YOLOv8`), Handwriting OCR (`TrOCR`/`CRNN`), and Semantic Essay Grading (`DeBERTa`/`SBERT`) + feedback generator.
+   - `app/db/` — SQLite models and CRUD operations (Exams, Questions, Submissions, CalibrationLogs).
+3. `frontend/` — React + Vite + Tailwind CSS web dashboard:
+   - Live scanner control & edge telemetry view (FPS, response time, sharpness score, illumination uniformity).
+   - Annotated exam result viewer (shows green/red bounding boxes, OCR transcriptions, rubric breakdown, and student feedback).
+   - Exhibition metrics & sensor calibration dashboard (displays accuracy matrices and calibration curves for judges).
+4. `notebooks/` — Jupyter notebooks for Google Colab / Kaggle:
+   - Sensor calibration data generation & plotting.
+   - Custom model training, fine-tuning, and evaluation ($\ge 80\%$ accuracy verification charts).
+5. `templates/` — Printable A4 exam sheet generator & JSON layout definitions (ArUco IDs + ROI bounding boxes).
+6. `docs/` — Stage-by-stage engineering and capstone documentation.
+
+---
+
+## 4. Coding Standards & Best Practices
+
+- **Python (`edge/` & `backend/`):**
+  - Use Python 3.11+ type hints everywhere (`def warp_sheet(image: np.ndarray) -> np.ndarray:`).
+  - Use **Pydantic v2** schemas for all FastAPI request/response payloads.
+  - Log timing metrics (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`, `total_ms`) on every scan response so the UI can directly prove the **Response Time** design requirement to capstone judges.
+- **Frontend (`frontend/`):**
+  - Functional React components with TypeScript or clean JSX + Tailwind CSS.
+  - Emphasize visual clarity for exhibition judges: display real-time latency badges, confidence percentages, and side-by-side comparisons of raw scan vs. warped ROI vs. AI prediction.
+- **Graceful Degradation:**
+  - If the Raspberry Pi is offline during local development or a quick test, the web UI must allow **uploading an exam image directly** from disk (`POST /api/scan/upload`) using the exact same CV + AI grading pipeline as a live Pi capture (`POST /api/scan/trigger`).
+
+---
+
+## 5. Capstone Rubric Non-Negotiables
+
+Whenever implementing or modifying features, ensure these exhibition requirements remain intact:
+1. **Sensor Calibration Evidence:** Keep calibration scripts and endpoints accessible so the team can demonstrate raw vs. calibrated camera distortion, sharpness vs. distance (Laplacian variance), and gray-card lighting normalization.
+2. **Input-to-Output State Visibility:** Every change in input (blurry image, skewed paper, different handwritten answers, changed answer key) must produce an immediately visible change in system state on the UI.
+3. **Rubric & Dataset Traceability:** Model inference outputs must map clearly to the teacher's rubric criteria and produce constructive textual feedback for the student.
