@@ -8,6 +8,20 @@
 
 ---
 
+## Implementation Status
+
+Implementation is proceeding through confirmed Raspberry Pi phases before model
+inference or hosting. Phase 1 is verified on the Pi and laptop: it adds the
+independent `edge/` environment, validated configuration, and a read-only dependency
+check. Camera capture and HTTP endpoints are subsequent phases and are not available
+yet.
+
+- [Current phase plan](docs/06-roadmap-and-stages.md)
+- [Pi setup and verification](docs/08-pi-setup.md)
+- Run `make help` for commands that are implemented now.
+
+The performance and accuracy figures below are design targets, not measured results.
+
 ## 1. Project Overview
 
 `cap-ai-scanner` is an AI-driven edge-to-private-cloud optical scanning and automated assessment system designed to grade multi-format student exams and homework sheets in seconds and generate actionable student feedback.
@@ -102,7 +116,7 @@ flowchart LR
 cap-ai-scanner/
 ├── README.md                          # Project overview & capstone alignment (this file)
 ├── AGENTS.md                          # Instructions & architecture rules for AI coding agents
-├── Justfile                           # One-command task runner (just dev, just seed, just calibrate)
+├── Makefile                           # Implemented edge setup and verification commands
 ├── docs/
 │   ├── 01-scope-and-limits.md         # Capstone boundaries, non-goals, and exhibition focus
 │   ├── 02-system-architecture.md      # Edge-to-Private-Cloud API contracts, data flow & DB schema
@@ -110,8 +124,9 @@ cap-ai-scanner/
 │   ├── 04-ai-and-cv-pipeline.md       # ArUco template, datasets, custom model training & >=80% metrics
 │   ├── 05-ui-and-ux-spec.md           # React + Tailwind + shadcn/ui dashboard screens & workflows
 │   ├── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
-│   └── 07-tooling-and-workflow.md     # uv workspace setup, shadcn/ui components & productivity tools
-├── edge/                              # (Planned) Raspberry Pi lightweight capture service (own pyproject.toml)
+│   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned tooling
+│   └── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
+├── edge/                              # Lightweight environment and diagnostics; capture service follows
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard
 ├── notebooks/                         # (Planned) Colab/Kaggle training & sensor calibration notebooks

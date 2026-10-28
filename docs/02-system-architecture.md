@@ -1,5 +1,9 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
+> Target architecture: the HTTP endpoints, grading pipeline, and database below
+> are not implemented yet. See [the current phase roadmap](06-roadmap-and-stages.md)
+> and [Pi setup instructions](08-pi-setup.md) for runnable functionality.
+
 ## 1. Architectural Overview
 
 `cap-ai-scanner` uses a **2-Tier Hybrid Edge-to-Private-Cloud Architecture** engineered specifically for the hardware constraints of a **Raspberry Pi 3B / 3B+ / Zero 2 W ($\le 1\text{ GB}$ RAM)** and the **$\le 5.0\text{ second}$ response time** requirement of the Capstone Challenge.

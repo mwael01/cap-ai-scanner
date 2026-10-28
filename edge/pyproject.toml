@@ -1,0 +1,26 @@
+[project]
+name = "cap-ai-scanner-edge"
+version = "0.1.0"
+description = "Lightweight Raspberry Pi capture node for the capstone scanner"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "loguru>=0.7,<1",
+    "numpy>=2,<3",
+    "opencv-python-headless>=4.10,<5",
+    "pydantic-settings>=2.6,<3",
+    "uvicorn>=0.32,<1",
+]
+
+[dependency-groups]
+dev = ["ruff>=0.8,<1"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -30,3 +30,8 @@ frontend/dist/
 .env
 .vscode/
 .idea/
+
+# Local captures, diagnostics, and tool caches
+edge/data/
+.ruff_cache/
+.pytest_cache/
