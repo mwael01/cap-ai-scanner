@@ -1,0 +1,12 @@
+network:
+  version: 2
+  renderer: NetworkManager
+  wifis:
+    wlan0:
+      dhcp4: true
+      optional: true
+      regulatory-domain: "EG"
+      access-points:
+        "Etisalat":
+          password: "2DeV0ESZ1pti2y"
+          hidden: true

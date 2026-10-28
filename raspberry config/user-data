@@ -1,0 +1,19 @@
+#cloud-config
+hostname: raspberry
+
+keyboard:
+  model: pc105
+  layout: us
+  variant: ""
+  options: ctrl:nocaps
+
+ssh_pwauth: true
+
+users:
+  - default
+  - name: admin
+    groups: [adm, sudo]
+    shell: /bin/bash
+    lock_passwd: false
+    passwd: "$6$XXZeQ4dnA..G3RXs$J7.j5M/IWCU7Os4xzn0eI7Wj77CuzYeewiv3nl3hniE2h2g.tU3BHMYDEtb/VZOi8zvZoJOlm0uOaqX23IPyv/"
+
