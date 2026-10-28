@@ -86,7 +86,7 @@ def main() -> int:
                 "opencv_numpy_ok": imports_ok,
                 "forbidden_packages": forbidden,
                 "camera_command": camera_command,
-                "settings": settings.model_dump(),
+                "settings": settings.model_dump(mode="json"),
             },
             indent=2,
         )

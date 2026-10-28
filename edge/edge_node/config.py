@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EDGE_ROOT = Path(__file__).resolve().parents[1]
@@ -18,3 +18,15 @@ class Settings(BaseSettings):
     mock_camera: bool = False
     host: str = "0.0.0.0"
     port: int = Field(default=8001, ge=1, le=65535)
+    camera_command: str = "rpicam-still"
+    camera_warmup_ms: int = Field(default=500, ge=100, le=5000)
+    camera_timeout_s: float = Field(default=10.0, gt=0, le=60)
+    jpeg_quality: int = Field(default=95, ge=1, le=100)
+    capture_dir: Path = EDGE_ROOT / "data" / "captures"
+
+    @field_validator("capture_dir")
+    @classmethod
+    def resolve_capture_dir(cls, value: Path) -> Path:
+        """Resolve configured relative paths from edge/, even outside that folder."""
+        value = value.expanduser()
+        return value if value.is_absolute() else EDGE_ROOT / value

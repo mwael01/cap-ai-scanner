@@ -9,19 +9,21 @@ confirmation before starting the next phase; do not push commits unless requeste
 
 | Phase | Deliverables | Acceptance gate | Status |
 | --- | --- | --- | --- |
-| 1. Reproducible environment | Independent `edge/` project, `uv.lock`, example configuration, task commands, setup documentation | Locked installation and environment checks pass on the laptop and Pi; no heavy ML dependencies | Passed; awaiting user confirmation |
-| 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Pending confirmation of Phase 1 |
+| 1. Reproducible environment | Independent `edge/` project, `uv.lock`, example configuration, task commands, setup documentation | Locked installation and environment checks pass on the laptop and Pi; no heavy ML dependencies | Passed; user confirmed |
+| 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software implemented; hardware acceptance pending camera frame timeout and stand positioning |
 | 3. Edge HTTP service | `/health`, `/preview`, `/capture`, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware | Planned |
 | 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, response telemetry | Blur and missing markers produce corresponding measurable changes | Planned |
 | 5. Reliable operation | systemd startup, timeouts, camera-busy handling, logs, recovery instructions | Reboot startup, repeated captures, and recovery tests pass | Planned |
 
-Only Phase 1 is currently authorized for implementation before the next confirmation
-gate. Camera detection alone does not establish that image capture works.
+Phase 2 is currently authorized. Wait for confirmation before Phase 3. The camera
+and stand are not positioned yet, so printed-page readability and document focus
+cannot be accepted from the current capture tests.
 
 ## Later integration milestones
 
 1. Generate the standardized A4 template and verify alignment and ROI slicing.
-2. Build objective grading first, with an OpenCV baseline and custom model evaluation.
+2. Build objective grading first, with a CPU-friendly local OpenCV baseline and
+   compact model evaluation; no cloud inference is required for objective exams.
 3. Add handwriting recognition and teacher-rubric scoring using prepared models.
 4. Integrate the laptop FastAPI backend and SQLite, sharing the pipeline between Pi
    capture and direct image upload.

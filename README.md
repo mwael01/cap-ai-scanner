@@ -13,11 +13,13 @@
 Implementation is proceeding through confirmed Raspberry Pi phases before model
 inference or hosting. Phase 1 is verified on the Pi and laptop: it adds the
 independent `edge/` environment, validated configuration, and a read-only dependency
-check. Camera capture and HTTP endpoints are subsequent phases and are not available
-yet.
+check. Phase 2 adds a camera capture/preview CLI and timing. Hardware acceptance is
+pending a camera frame timeout and physical stand setup. HTTP endpoints arrive in
+Phase 3.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
+- [Camera capture and preview](docs/09-pi-camera-capture.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
@@ -125,8 +127,9 @@ cap-ai-scanner/
 │   ├── 05-ui-and-ux-spec.md           # React + Tailwind + shadcn/ui dashboard screens & workflows
 │   ├── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
 │   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned tooling
-│   └── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
-├── edge/                              # Lightweight environment and diagnostics; capture service follows
+│   ├── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
+│   └── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
+├── edge/                              # Lightweight environment, diagnostics, and camera CLI
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard
 ├── notebooks/                         # (Planned) Colab/Kaggle training & sensor calibration notebooks

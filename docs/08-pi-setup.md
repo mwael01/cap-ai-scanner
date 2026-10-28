@@ -101,7 +101,10 @@ MOCK_CAMERA=true make UV="$HOME/.local/bin/uv" edge-check
 
 The first dependency download required internet and was slow on this connection;
 repeat locked sync uses the installed packages. Verification uses `--no-sync` and
-does not require internet once installation is complete. Camera enumeration passed,
-but capture, focus, illumination, HTTP access, and inference remain unverified.
+does not require internet once installation is complete. At the end of Phase 1,
+camera enumeration had passed, but capture, focus, illumination, HTTP access, and
+inference remained unverified. Phase 2 capture results are tracked separately in
+the [camera capture guide](09-pi-camera-capture.md).
 
-After a passing phase, review the results and confirm before Phase 2 begins.
+Phase 1 was confirmed by the user on 2026-10-29. SSH key authentication now works;
+password entry is unnecessary. Do not copy SSH private keys into the project.

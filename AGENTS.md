@@ -11,6 +11,7 @@ This file provides essential architectural context, constraints, and coding conv
 - **Capstone Pragmatism Over Enterprise Over-Engineering:**
   - **DO NOT** build complex user authentication (OAuth/JWT), multi-tenant SaaS billing, Docker/Kubernetes swarms, or complex cloud migrations.
   - **DO** prioritize deterministic demo reliability, clean modular code, clear visual overlays (bounding boxes, confidence scores, calibration charts), and offline-first execution on the **Local Private Cloud** (laptop + SQLite) communicating over Wi-Fi with the **Raspberry Pi Edge Node**.
+  - **For objective, non-essay exam workflows, prefer lightweight local AI and deterministic local scoring** over cloud-dependent or heavyweight models. If an exam has no essay questions and no cloud requirement, the system should run fast answer recognition and scoring locally on the host laptop using compact CPU-friendly models, rules, and OCR/classification pipelines.
 
 ---
 
@@ -62,6 +63,7 @@ Keep all code strictly organized inside these top-level directories:
   - **ALWAYS use [`uv`](https://docs.astral.sh/uv/)** (`uv init`, `uv add`, `uv run`, `uv sync`) instead of raw `pip`, `poetry`, or `venv` for both `backend/` and `edge/`.
   - Keep `edge/pyproject.toml` and `backend/pyproject.toml` **separate** so `uv sync` on the Raspberry Pi only installs lightweight edge packages (`fastapi`, `uvicorn`, `opencv-python-headless`, `numpy`) and never pulls PyTorch or Transformers.
   - Use **`ruff`** (`uvx ruff check --fix` and `uvx ruff format`) for fast Python linting and formatting.
+  - **Objective/exam-scoring preference:** for MCQ, OMR, checkbox, and other non-essay answer extraction workflows, prefer compact local inference and fast local scoring rather than cloud APIs or large essay-grade models. Keep the local pipeline CPU-friendly and under the response-time goal when no essay or remote service is required.
 - **Task Automation (`Justfile` / `Makefile`):**
   - Expose common multi-service commands in a root `Justfile` / `Makefile` (e.g., `just dev`, `just backend`, `just frontend`, `just edge-mock`, `just template`, `just test`) so starting the entire exhibition stack takes a single command.
 - **Python (`edge/` & `backend/`):**

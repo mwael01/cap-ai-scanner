@@ -12,13 +12,17 @@ From the repository root:
 make help
 make edge-setup
 make edge-check
+make edge-capture       # On the Pi: one full-resolution JPEG
+make edge-preview       # On the Pi: one 640x480 preview JPEG
+make edge-capture-test  # On the Pi: ten consecutive full-resolution captures
 make check
 make test
 ```
 
 `make edge-setup` uses `uv sync --locked`. `make check` runs Ruff linting, a
 non-mutating format check, and the environment smoke check. `make test` runs the
-current phase's smoke check; camera and API tests arrive with those features.
+environment check and camera subprocess/filesystem tests using standard-library
+`unittest`. It does not access camera hardware. API tests arrive in Phase 3.
 Run setup first because verification uses `--no-sync` to avoid hidden installations.
 
 On the Pi, use `make edge-check-pi` to additionally require `rpicam-still` on PATH.
@@ -37,7 +41,8 @@ ARM64 and the development laptop.
 regardless of the working directory; process environment variables take precedence.
 Real camera mode is the default. `MOCK_CAMERA` is parsed now; sample loading will be
 implemented in Phase 3. Host and port settings reserve the future HTTP service's
-binding configuration and do not start a listener in Phase 1.
+binding configuration and do not start a listener in Phase 2. See the
+[capture guide](09-pi-camera-capture.md) for camera settings and real hardware tests.
 
 For an intentional dependency change:
 
@@ -62,7 +67,7 @@ design, including React/TypeScript/Vite, Tailwind and shadcn/ui, TanStack Query,
 SQLite/SQLModel, and laptop-only ML acceleration.
 
 Add task commands as their services become runnable. Use Ruff for Python linting
-and formatting, then add meaningful feature tests with the camera and API phases.
+and formatting, and keep camera and API tests independent of physical hardware.
 Commit each verified phase with its updated documentation and wait for user
 confirmation before proceeding.
 
