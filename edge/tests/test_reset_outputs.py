@@ -1,0 +1,117 @@
+"""Validate stop-hook cleanup without ever opening hardware GPIO."""
+
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from gpiozero.pins.mock import MockFactory, MockPWMPin
+from pydantic import ValidationError
+
+from edge_node.config import Settings
+from edge_node.indicators import Indicators
+from edge_node.reset_outputs import main
+
+
+class ResetOutputTests(unittest.TestCase):
+    def test_stop_hook_resets_only_the_enabled_outputs_without_feedback(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            indicator_mode="mock",
+            buzzer_enabled=False,
+            green_led_pin=24,
+            red_led_pin=25,
+            buzzer_pin=23,
+        )
+        factory = MockFactory(pin_class=MockPWMPin)
+        used: list[MockPWMPin] = []
+
+        def create_outputs(config: Settings) -> Indicators:
+            result = Indicators(config, pin_factory=factory)
+            used.extend(factory.pins.values())
+            return result
+
+        with (
+            patch("edge_node.reset_outputs.Settings", return_value=settings),
+            patch("edge_node.reset_outputs.Indicators", side_effect=create_outputs),
+            patch("edge_node.indicators.Timer") as timer,
+        ):
+            self.assertEqual(main(), 0)
+            timer.assert_not_called()
+        self.assertEqual({pin.info.name for pin in used}, {"GPIO24", "GPIO25"})
+        self.assertTrue(all(not pin.state for pin in used))
+
+    def test_unavailable_gpio_returns_failure_and_still_closes_resources(self) -> None:
+        with patch("edge_node.reset_outputs.Indicators") as outputs:
+            outputs.return_value.snapshot.return_value = {"available": False}
+            with patch(
+                "edge_node.reset_outputs.Settings",
+                return_value=Settings(_env_file=None, indicator_mode="mock"),
+            ):
+                self.assertEqual(main(), 1)
+            outputs.return_value.close.assert_called_once()
+
+    def test_invalid_configuration_cannot_open_any_gpio(self) -> None:
+        try:
+            Settings(_env_file=None, buzzer_pin=1)
+        except ValidationError as exc:
+            invalid = exc
+        with (
+            patch("edge_node.reset_outputs.Settings", side_effect=invalid),
+            patch("edge_node.reset_outputs.Indicators") as outputs,
+        ):
+            self.assertEqual(main(), 1)
+            outputs.assert_not_called()
+
+    def test_native_stop_leaves_enabled_pins_pulled_down_and_skips_disabled_buzzer(
+        self,
+    ) -> None:
+        native = SimpleNamespace(
+            SET_PULL_DOWN=64,
+            gpiochip_open=Mock(return_value=7),
+            gpio_claim_output=Mock(),
+            gpio_free=Mock(),
+            gpio_claim_input=Mock(),
+            gpiochip_close=Mock(),
+        )
+        settings = Settings(
+            _env_file=None,
+            indicator_mode="gpio",
+            buzzer_enabled=False,
+            green_led_pin=24,
+            red_led_pin=25,
+            buzzer_pin=23,
+        )
+        with (
+            patch.dict(sys.modules, {"lgpio": native}),
+            patch("edge_node.reset_outputs.Settings", return_value=settings),
+        ):
+            self.assertEqual(main(), 0)
+        self.assertEqual(
+            native.gpio_claim_output.call_args_list, [call(7, 24, 0), call(7, 25, 0)]
+        )
+        self.assertEqual(
+            native.gpio_claim_input.call_args_list, [call(7, 24, 64), call(7, 25, 64)]
+        )
+        native.gpiochip_close.assert_called_once_with(7)
+
+    def test_native_stop_closes_the_chip_when_a_pin_cannot_be_claimed(self) -> None:
+        native = SimpleNamespace(
+            SET_PULL_DOWN=64,
+            gpiochip_open=Mock(return_value=7),
+            gpio_claim_output=Mock(side_effect=OSError("line in use")),
+            gpiochip_close=Mock(),
+        )
+        with (
+            patch.dict(sys.modules, {"lgpio": native}),
+            patch(
+                "edge_node.reset_outputs.Settings",
+                return_value=Settings(_env_file=None, indicator_mode="gpio"),
+            ),
+        ):
+            self.assertEqual(main(), 1)
+        native.gpiochip_close.assert_called_once_with(7)
+
+
+if __name__ == "__main__":
+    unittest.main()

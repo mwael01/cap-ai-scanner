@@ -12,20 +12,22 @@ confirmation before starting the next phase; do not push commits unless requeste
 | 1. Reproducible environment | Independent `edge/` project, `uv.lock`, example configuration, task commands, setup documentation | Locked installation and environment checks pass on the laptop and Pi; no heavy ML dependencies | Passed; user confirmed |
 | 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software tested; physical acceptance deferred by user while the camera fault remains unresolved |
 | 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; user authorized Phase 4 |
-| 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, lighting checks, `/quality`, response telemetry | Blur and missing markers produce corresponding measurable changes | Passed in mock mode on laptop and Pi; 35 tests and seven LAN demo cases; awaiting confirmation before Phase 5 |
+| 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, lighting checks, `/quality`, response telemetry | Blur and missing markers produce corresponding measurable changes | Passed in mock mode; user authorized Phase 5 |
 | 4 extension. Acceptance indicators | Brief green/red pulses, synchronized success/failure beep patterns, optional active/passive buzzer | Correct feedback, automatic all-off, cancellation, and physical LED/sound observation | 53 tests pass on laptop/Pi; real LEDs on BCM24/25 confirmed and integrated; TMB12A05 active buzzer on BCM23 disabled pending transistor driver |
-| 5. Reliable operation | Broader recovery and load tests, deployment refinement | Repeated captures and recovery tests pass | Basic systemd startup, capture deadline, busy response, and logs delivered with Phases 2–3; remaining hardening planned |
+| 5. Reliable operation | Recovery/error telemetry, endurance/burst checks, supervised restart and GPIO cleanup | Repeated captures and recovery tests pass | Passed in mock-camera / real-LED mode: 62 tests, 150 captures, burst, crash/stop recovery and reboot; next host integration milestone awaits confirmation |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
 Restore the edge environment and configure mock mode; do not resume physical camera
 troubleshooting during these phases. The user subsequently authorized Phase 4.
-See [the quality verification record](11-edge-image-quality.md). Wait for
-confirmation before Phase 5. Synthetic images establish integration behavior,
+See [the quality verification record](11-edge-image-quality.md). Phase 5 was
+subsequently authorized and passed; see [the reliability record](13-edge-reliability.md).
+Wait for confirmation before starting host integration. Synthetic images establish integration behavior,
 not optical calibration or model accuracy.
 The user also requested physical acceptance indicators and later identified the
 buzzer as TMB12A05 (active). Feedback must be brief, with both LEDs off afterward.
 See [the indicator guide](12-capture-indicators.md). This extension does
-not complete the deferred physical camera gate or start Phase 5 hardening.
+not complete the deferred physical camera gate; buzzer hardware acceptance also
+remains pending independently of Phase 5 software reliability.
 
 ## Later integration milestones
 

@@ -54,6 +54,9 @@ the Pi currently drives real LEDs with the buzzer explicitly disabled. See the
 health separately from camera availability.
 Feedback is brief and returns to all-off. The latest result `state` remains in
 telemetry; use `feedback_active` and output flags to read the current physical commands.
+Phase 5 adds `runtime` health telemetry (instance/PID, uptime, in-flight operation,
+counters, historical last error, process RSS) and recovery after restoring missing
+startup catalog/files. See [the reliability contract and results](13-edge-reliability.md).
 
 The `sample` query is optional; omitted values use `MOCK_SAMPLE`. Available IDs are
 listed in `/health` (including `demo-blurry`, `demo-missing-marker`, `demo-dark`,

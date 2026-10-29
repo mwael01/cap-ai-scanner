@@ -24,6 +24,9 @@ Capture feedback uses a brief green pulse for acceptance and two red pulses for
 failure, with synchronized beep patterns supported. Both LEDs switch off afterward.
 The Pi drives real LEDs on BCM24/25. The identified TMB12A05 active buzzer on BCM23
 is disabled until its transistor driver is connected.
+Phase 5 verifies recovery, process-memory telemetry, bounded busy handling, and
+supervised GPIO cleanup. It passed 62 tests, 150 demo captures, concurrent-request
+checks, controlled restart/crash recovery, and automatic startup after reboot.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
@@ -31,6 +34,7 @@ is disabled until its transistor driver is connected.
 - [Edge HTTP service and demo mode](docs/10-edge-service-and-demo-mode.md)
 - [Image quality checks and verification](docs/11-edge-image-quality.md)
 - [LED/buzzer wiring and acceptance feedback](docs/12-capture-indicators.md)
+- [Reliability and recovery evidence](docs/13-edge-reliability.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
@@ -142,7 +146,8 @@ cap-ai-scanner/
 │   ├── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
 │   ├── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
 │   ├── 11-edge-image-quality.md        # Quality metrics, rejection cases, and Pi measurements
-│   └── 12-capture-indicators.md        # Real LED feedback, buzzer configuration, and wiring
+│   ├── 12-capture-indicators.md        # Real LED feedback, buzzer configuration, and wiring
+│   └── 13-edge-reliability.md          # Recovery, load/memory evidence, and stop-hook behavior
 ├── edge/                              # Camera CLI, demo JPEGs, HTTP service, and boot unit
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard

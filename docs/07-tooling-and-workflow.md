@@ -20,6 +20,7 @@ make edge-capture       # On the Pi: one full-resolution JPEG
 make edge-preview       # On the Pi: one 640x480 preview JPEG
 make edge-capture-test  # On the Pi: ten consecutive full-resolution captures
 make edge-verify-quality EDGE_URL=http://192.168.0.144:8001
+make edge-verify-reliability EDGE_URL=http://192.168.0.144:8001 CAPTURES=150
 make check
 make test
 ```
@@ -35,6 +36,9 @@ seven samples, JPEG bytes, quality decisions, previews, and health updates. It
 refuses physical mode and writes a report under ignored `edge/data/`. Run it from
 the laptop with `EDGE_URL` set to the Pi's address. It assumes default thresholds
 and no concurrent captures during verification.
+The [reliability guide](13-edge-reliability.md) covers endurance/concurrency checks,
+process telemetry, file restoration, supervised recovery, and native GPIO cleanup.
+The HTTP checker performs no service control; restart/crash tests are separate.
 The test-only HTTP client is `httpx2`, as preferred by
 the installed Starlette version; runtime edge dependencies remain unchanged.
 Run setup first because verification uses `--no-sync` to avoid hidden installations.

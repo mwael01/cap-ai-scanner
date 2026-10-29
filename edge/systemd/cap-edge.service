@@ -2,6 +2,8 @@
 Description=Capstone scanner edge camera service
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -13,8 +15,12 @@ Environment=PYTHONUNBUFFERED=1
 Environment=UV_OFFLINE=true
 Environment=UV_PYTHON_DOWNLOADS=never
 ExecStart=/home/admin/.local/bin/uv run --locked --no-sync python -m edge_node
+ExecStopPost=/home/admin/.local/bin/uv run --locked --no-sync python -m edge_node.reset_outputs
 Restart=on-failure
 RestartSec=3
+SuccessExitStatus=143
+KillMode=control-group
+TimeoutStopSec=75
 NoNewPrivileges=true
 PrivateTmp=true
 

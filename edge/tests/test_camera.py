@@ -3,10 +3,13 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from time import perf_counter
 from unittest.mock import patch
 
 import cv2
@@ -170,6 +173,45 @@ class CameraTests(unittest.TestCase):
                 self.assertEqual(main(), 1)
             self.assertEqual(target.read_bytes(), b"keep this file")
             capture.assert_not_called()
+
+    @unittest.skipUnless(
+        os.name == "posix", "Executable camera stubs use a POSIX shebang"
+    )
+    def test_real_subprocess_deadline_kills_the_stub_and_the_next_capture_recovers(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample = root / "source.jpg"
+            sample.write_bytes(self.images[CAPTURE_SIZE])
+            flag = root / "stall"
+            flag.touch()
+            pid = root / "pid"
+            executable = root / "camera-stub"
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import os,sys,time\nfrom pathlib import Path\n"
+                f"Path({str(pid)!r}).write_text(str(os.getpid()))\n"
+                f"if Path({str(flag)!r}).exists(): time.sleep(5)\n"
+                f"sys.stdout.buffer.write(Path({str(sample)!r}).read_bytes())\n"
+            )
+            executable.chmod(0o700)
+            camera = RpicamCamera(
+                Settings(
+                    _env_file=None,
+                    mock_camera=False,
+                    camera_command=str(executable),
+                    camera_timeout_s=0.7,
+                )
+            )
+            started = perf_counter()
+            with self.assertRaisesRegex(CameraError, "timed out"):
+                camera.capture()
+            self.assertLess(perf_counter() - started, 2)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid.read_text()), 0)
+            flag.unlink()
+            self.assertEqual(camera.capture().jpeg, self.images[CAPTURE_SIZE])
 
 
 if __name__ == "__main__":

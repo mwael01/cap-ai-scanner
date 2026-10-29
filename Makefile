@@ -1,7 +1,8 @@
 UV ?= uv
 EDGE_URL ?= http://localhost:8001
+CAPTURES ?= 100
 
-.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality demo-images check test
+.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality edge-verify-reliability demo-images check test
 
 help:
 	@echo "make edge-setup     Install locked edge dependencies and development tools"
@@ -15,6 +16,7 @@ help:
 	@echo "make edge-preview   Save one 640x480 preview JPEG on the Pi"
 	@echo "make edge-capture-test  Save ten consecutive full-resolution captures"
 	@echo "make edge-verify-quality EDGE_URL=http://<pi-ip>:8001  Verify deployed mock quality checks"
+	@echo "make edge-verify-reliability EDGE_URL=http://<pi-ip>:8001 CAPTURES=100  Run mock endurance/busy checks"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
 
@@ -50,6 +52,9 @@ edge-capture-test:
 
 edge-verify-quality:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_quality --url "$(EDGE_URL)"
+
+edge-verify-reliability:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_reliability --url "$(EDGE_URL)" --captures "$(CAPTURES)"
 
 check:
 	cd edge && $(UV) run --locked --no-sync ruff check . ../templates/generate_demo_images.py

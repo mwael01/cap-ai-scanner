@@ -17,6 +17,7 @@ from loguru import logger
 from edge_node.camera import (
     CameraError,
     MockCamera,
+    RpicamCamera,
     SampleSelectionError,
     UnknownSampleError,
     create_camera,
@@ -24,6 +25,7 @@ from edge_node.camera import (
 from edge_node.config import Settings
 from edge_node.indicators import Indicators
 from edge_node.quality import assess_quality
+from edge_node.runtime import Outcome, RuntimeStats
 
 
 def system_telemetry() -> dict[str, object]:
@@ -69,40 +71,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             app.state.indicators.close()
 
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.6.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})
     )
     app.state.capture_lock = Lock()
     app.state.last_capture = None
-    camera_error: str | None = None
+    app.state.runtime = RuntimeStats()
+    provider_lock = Lock()
     try:
         camera = create_camera(settings)
     except CameraError as exc:
         camera = None
-        camera_error = str(exc)
         logger.error("{}", exc)
+
+    def get_camera() -> MockCamera | RpicamCamera:
+        nonlocal camera
+        with provider_lock:
+            if camera is None:
+                camera = create_camera(settings)
+                logger.info("Configured camera provider recovered")
+            return camera
 
     @app.get("/health")
     def health() -> JSONResponse:
-        error = camera_error
+        try:
+            provider = get_camera()
+            error = None
+        except CameraError as exc:
+            provider = None
+            error = str(exc)
         available: bool | None = None
         samples: list[dict[str, str]] = []
-        if isinstance(camera, MockCamera):
+        if isinstance(provider, MockCamera):
             samples = [
-                {"id": item.id, "label": item.label} for item in camera.samples.values()
+                {"id": item.id, "label": item.label}
+                for item in provider.samples.values()
             ]
             try:
-                camera.check_ready()
+                provider.check_ready()
                 available = True
             except CameraError as exc:
                 available = False
                 error = str(exc)
-        elif camera is not None and shutil.which(settings.camera_command) is None:
+        elif provider is not None and shutil.which(settings.camera_command) is None:
             available = False
             error = "Camera command is not installed."
-        elif camera is None:
+        elif provider is None:
             available = False
         indicators = app.state.indicators.snapshot()
         online = error is None and (
@@ -127,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "detail": error,
                 "last_capture": app.state.last_capture,
                 "indicators": indicators,
+                "runtime": app.state.runtime.snapshot(),
                 **system_telemetry(),
             },
             status_code=200 if online else 503,
@@ -136,22 +153,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def capture_image(
         *, preview: bool, sample: str | None, report_only: bool = False
     ) -> Response:
-        if camera is None:
-            if not preview:
-                app.state.indicators.show("error", uuid4().hex)
-            raise HTTPException(status_code=503, detail=camera_error)
         if not app.state.capture_lock.acquire(blocking=False):
+            app.state.runtime.busy()
             raise HTTPException(
                 status_code=503,
                 detail="Camera is busy; retry after the current request.",
-                headers={"Retry-After": "1"},
+                headers={"Retry-After": "1", "Cache-Control": "no-store"},
             )
+        outcome: Outcome = "internal_error"
+        error_detail: str | None = None
+        capture_id = uuid4().hex
+        operation = "preview" if preview else "quality" if report_only else "capture"
+        app.state.runtime.begin(capture_id, operation)
         try:
             started = perf_counter()
-            capture_id = uuid4().hex
             if not preview:
                 app.state.indicators.show("checking", capture_id)
-            image = camera.capture(preview=preview, sample=sample)
+            image = get_camera().capture(preview=preview, sample=sample)
+            outcome = "preview"
             headers = {
                 "Cache-Control": "no-store",
                 "X-Capture-Id": capture_id,
@@ -165,6 +184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not preview:
                 quality_started = perf_counter()
                 quality = assess_quality(image.jpeg, settings)
+                outcome = "accepted" if quality.accepted else "rejected"
                 quality_ms = (perf_counter() - quality_started) * 1000
                 app.state.indicators.show(
                     "accepted" if quality.accepted else "rejected", capture_id
@@ -205,19 +225,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         headers=headers,
                     )
         except UnknownSampleError as exc:
+            outcome = "client_error"
+            error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=404, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
         except SampleSelectionError as exc:
+            outcome = "client_error"
+            error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
         except (CameraError, OSError) as exc:
+            outcome = "capture_error"
+            error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
             logger.warning("Capture failed: {}", exc)
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
+        except Exception as exc:
+            outcome = "internal_error"
+            error_detail = str(exc)
+            if not preview:
+                app.state.indicators.show("error", capture_id)
+            logger.exception("Unexpected image processing failure")
+            raise HTTPException(
+                status_code=500,
+                detail="Image processing failed; see the edge service logs.",
+                headers={"Cache-Control": "no-store"},
+            ) from exc
         finally:
+            app.state.runtime.finish(outcome, error_detail)
             app.state.capture_lock.release()
         return Response(image.jpeg, media_type="image/jpeg", headers=headers)
 

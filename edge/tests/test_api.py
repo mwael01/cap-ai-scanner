@@ -245,13 +245,26 @@ class DemoApiTests(unittest.TestCase):
             request = pool.submit(self.client.post, "/quality")
             try:
                 self.assertTrue(entered.wait(timeout=5))
-                self.assertEqual(self.client.get("/health").status_code, 200)
+                health = self.client.get("/health")
+                self.assertEqual(health.status_code, 200)
+                active = health.json()["runtime"]["in_flight"]
+                self.assertEqual(active["operation"], "quality")
+                self.assertGreaterEqual(active["elapsed_ms"], 0)
                 response = self.client.post("/capture")
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.headers["retry-after"], "1")
+                runtime = self.client.get("/health").json()["runtime"]
+                self.assertEqual(runtime["counts"]["busy"], 1)
+                self.assertEqual(
+                    runtime["in_flight"]["capture_id"], active["capture_id"]
+                )
             finally:
                 release.set()
             self.assertEqual(request.result(timeout=5).status_code, 200)
+            runtime = self.client.get("/health").json()["runtime"]
+            self.assertIsNone(runtime["in_flight"])
+            self.assertEqual(runtime["completed"], 1)
+            self.assertEqual(runtime["counts"]["accepted"], 1)
 
     def test_feedback_follows_acceptance_and_polling_does_not_retrigger_sound(
         self,
@@ -362,6 +375,79 @@ class DemoApiTests(unittest.TestCase):
             self.assertFalse(feedback["tone_playing"])
             self.assertEqual(feedback["state"], state)
             self.assertEqual(data["last_capture"]["capture_id"], capture_id)
+
+    def test_missing_startup_catalog_recovers_after_files_are_restored(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = Settings(
+                _env_file=None,
+                mock_camera=True,
+                indicator_mode="mock",
+                mock_image_dir=root,
+            )
+            with TestClient(create_app(settings)) as client:
+                health = client.get("/health")
+                self.assertEqual(health.status_code, 503)
+                instance = health.json()["runtime"]["instance_id"]
+                self.assertEqual(client.post("/capture").status_code, 503)
+                shutil.copytree(EDGE_ROOT / "demo_images", root, dirs_exist_ok=True)
+                self.assertEqual(client.get("/health").status_code, 200)
+                self.assertEqual(client.post("/capture").status_code, 200)
+                data = client.get("/health").json()
+                self.assertEqual(data["runtime"]["instance_id"], instance)
+                self.assertEqual(data["runtime"]["counts"]["capture_error"], 1)
+                self.assertEqual(data["runtime"]["counts"]["accepted"], 1)
+
+    def test_file_failure_recovers_in_place_and_retains_error_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "fixtures"
+            shutil.copytree(EDGE_ROOT / "demo_images", root)
+            settings = Settings(
+                _env_file=None,
+                mock_camera=True,
+                indicator_mode="mock",
+                mock_image_dir=root,
+            )
+            original = (root / "demo-perfect.jpg").read_bytes()
+            with TestClient(create_app(settings)) as client:
+                baseline = client.post("/quality").json()
+                (root / "demo-perfect.jpg").write_bytes(b"broken pixels")
+                failed = client.post("/capture")
+                self.assertEqual(failed.status_code, 503)
+                self.assertEqual(failed.headers["cache-control"], "no-store")
+                self.assertEqual(client.get("/health").status_code, 503)
+                (root / "demo-perfect.jpg").write_bytes(original)
+                self.assertEqual(client.get("/health").status_code, 200)
+                self.assertEqual(client.post("/capture").status_code, 200)
+                Event().wait(0.60)
+                data = client.get("/health").json()
+                runtime = data["runtime"]
+                self.assertEqual(runtime["completed"], 3)
+                self.assertEqual(runtime["counts"]["accepted"], 2)
+                self.assertEqual(runtime["last_error"]["kind"], "capture_error")
+                self.assertNotEqual(
+                    runtime["last_error"]["capture_id"], baseline["capture_id"]
+                )
+                self.assertIsNone(runtime["in_flight"])
+                self.assertFalse(data["indicators"]["feedback_active"])
+                self.assertFalse(data["indicators"]["green_on"])
+                self.assertFalse(data["indicators"]["red_on"])
+
+    def test_unexpected_processing_error_is_reported_and_does_not_poison_next_capture(
+        self,
+    ) -> None:
+        with patch("edge_node.api.assess_quality", side_effect=ValueError("bad state")):
+            failed = self.client.post("/quality")
+        self.assertEqual(failed.status_code, 500)
+        self.assertNotIn("bad state", failed.json()["detail"])
+        self.assertEqual(self.client.post("/quality").status_code, 200)
+        runtime = self.client.get("/health").json()["runtime"]
+        self.assertEqual(runtime["completed"], 2)
+        self.assertEqual(runtime["counts"]["internal_error"], 1)
+        self.assertEqual(runtime["counts"]["accepted"], 1)
+        self.assertEqual(runtime["last_error"]["detail"], "bad state")
+        self.assertIsNone(runtime["in_flight"])
+        self.assertGreaterEqual(runtime["uptime_s"], 0)
 
 
 if __name__ == "__main__":

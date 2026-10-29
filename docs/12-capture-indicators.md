@@ -20,6 +20,8 @@ and stops the selected LED and buzzer from the same callback. After a pattern,
 requests return without waiting for the pattern to finish. A new full-image check
 cancels any old pattern; stale timer callbacks cannot restore an old output.
 Shutdown cancels feedback, switches outputs off, and releases the GPIO resources.
+The systemd stop hook also resets enabled native pins to low inputs with pull-down
+bias after graceful exit or crash; see [Phase 5 recovery](13-edge-reliability.md).
 
 `POST /capture` and `POST /quality` trigger feedback. Preview and health polling
 never start or extend a pattern. Busy requests leave the current operation alone.
@@ -177,8 +179,9 @@ feedback, not waiting for its completion.
   automatic return to off. It refuses physical camera mode and writes ignored
   reports under `edge/data/phase4-verification/`.
 
-Camera hardware acceptance, audible buzzer verification with its driver, and
-broader Phase 5 recovery/load work remain pending.
+Camera hardware acceptance and audible buzzer verification with its driver remain
+pending. [Phase 5 recovery/load checks](13-edge-reliability.md) have since passed
+with the buzzer disabled.
 
 ## Primary references
 
