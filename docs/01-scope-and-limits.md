@@ -12,8 +12,9 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
 
 ### 2.1 Hardware & Sensing (Raspberry Pi Edge Node)
 - **Single-Page Overhead Scanning Rig:** A portable stand (3D-printed, laser-cut wood/acrylic, or rigid foamboard) holding the **Raspberry Pi (3B/3B+/Zero 2 W)** and **5MP OV5647 Camera** at a fixed height (~$28\text{–}32\text{ cm}$) above a flat A4 sheet base with diffused LED strip illumination.
+- **Automated Scan Box Illumination:** 5V white LED strip controlled via BCM12 using a power switch (TIP122 Darlington or N-MOSFET) to provide uniform pre-capture illumination.
 - **Macro Focus Calibration:** Manual adjustment of the 5MP OV5647 lens (~$1/4$ to $1/2$ counter-clockwise turn) to focus sharply at $30\text{ cm}$ instead of infinity.
-- **Physical Feedback Indicators:** BCM24 (green) and BCM25 (red) LEDs for instant scan acceptance or rejection signaling, with support for active buzzer beep patterns on BCM23.
+- **Physical Feedback Indicators & On-Device Display:** BCM24 (green) and BCM25 (red) LEDs for visual acceptance/rejection signaling, an active buzzer on BCM23 driven via an NPN transistor circuit, and a 1.54" SPI ST7789 ($240 \times 240$) LCD screen rendering live IP, alignment, focus/ArUco metrics, and instant OMR scores. See [18-hardware-peripherals.md](18-hardware-peripherals.md).
 - **Edge-First Computer Vision & OMR Engine:** Direct on-device execution of lens undistortion, ArUco 4-corner homography warp to normalized A4 ($1654 \times 2339$), ROI slicing, and **local deterministic OMR bubble grading** in $< 800\text{ ms}$.
 - **Offline-Only Mode & Local Storage:** Standalone local scoring of objective exams with persistence in a **local SQLite database (`scanner_local.db`) or structured JSON store**, accompanied by an automatic cloud sync agent when online.
 - **Documented Sensor Calibration Suite:**

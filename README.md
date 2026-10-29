@@ -23,7 +23,8 @@ camera calibration and grading accuracy remain unverified.
 Capture feedback uses one 250 ms green pulse for acceptance or one 250 ms red pulse
 for failure, with synchronized beeps supported. Both LEDs switch off afterward.
 The Pi drives real LEDs on BCM24/25. The identified TMB12A05 active buzzer on BCM23
-is disabled until its transistor driver is connected.
+is driven via an NPN transistor circuit. Milestone 7.8 adds automated BCM12 scan box
+illumination and a 1.54" SPI ST7789 display; see `docs/18-hardware-peripherals.md`.
 Phase 5 verifies recovery, process-memory telemetry, bounded busy handling, and
 supervised GPIO cleanup. It passed 62 tests, 150 demo captures, concurrent-request
 checks, controlled restart/crash recovery, and automatic startup after reboot.
@@ -163,7 +164,7 @@ flowchart TD
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + LED Stand + BCM24/25 LEDs | Image sensing, macro focus capture, edge quality check, physical LED feedback, Wi-Fi IoT transfer |
+| **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + BCM12 LED Switch + BCM24/25 LEDs + BCM23 Buzzer + 1.54" ST7789 LCD | Image sensing, macro focus capture, edge quality check, automated scan lighting, audio/visual indicators, on-device display, Wi-Fi IoT transfer |
 | **Edge Software** | Python 3.11+, `uv`, `Picamera2` / `rpicam-still`, `opencv-python-headless`, `numpy`, FastAPI | High-speed camera capture, local homography warp, local OMR scoring, local SQLite/JSON, preview UI & sync |
 | **Edge Persistence** | Standard Library `sqlite3` / JSON | Zero-dependency local persistence for 100% offline grading and demo resilience |
 | **Cloud Persistence** | **Supabase** (PostgreSQL + S3-Compatible Storage Bucket) | Zero-auth/open-RLS database for synced exams/submissions and public storage for raw & annotated scans |

@@ -29,11 +29,11 @@ sequenceDiagram
     LocalUI->>Edge: GET /preview (640x480 low-latency JPEG)
     Teacher->>LocalUI: Clicks "Scan & Grade" (or presses hardware button)
     LocalUI->>Edge: POST /grade (template_id, answer_key)
-    Note over Edge: 1. Captures full 2592x1944 still<br/>2. Measures Laplacian focus & 3x3 lighting<br/>3. Detects ArUco corners 0, 1, 2, 3
-    Note over Edge: 4. Optional measured undistortion & Homography Warp<br/>5. Slice Question ROIs<br/>6. Local OMR Bubble Scoring<br/>7. Draw Visual Annotations
+    Note over Edge: 1. Energizes BCM12 Scan Box Lighting (TIP122)<br/>2. Captures full 2592x1944 still & de-energizes BCM12<br/>3. Measures Laplacian focus & 3x3 lighting<br/>4. Detects ArUco corners 0, 1, 2, 3
+    Note over Edge: 5. Optional measured undistortion & Homography Warp<br/>6. Slice Question ROIs<br/>7. Local OMR Bubble Scoring<br/>8. Draw Visual Annotations
     Edge->>LocalDB: Atomically save exam, submission, scores & JPEGs
     LocalDB-->>Edge: Commit succeeds
-    Note over Edge: Brief 250 ms green pulse (BCM24)
+    Note over Edge: Updates ST7789 on-device display, pulses Green LED (BCM24), and beeps Buzzer (BCM23)
     LocalDB-->>LocalUI: Display Local Scored Result & Overlays (< 1.0s)
 
     opt If Exam Contains Handwritten Short-Answer or Essay Questions
@@ -59,7 +59,7 @@ sequenceDiagram
 ## 2. Component Tier Breakdown
 
 ### Tier 1: Raspberry Pi Edge Node (`edge/`)
-- **Hardware:** Raspberry Pi 3B / 3B+ / Zero 2 W + 5MP OV5647 Camera Module mounted on a 30 cm stand + BCM24/25 indicator LEDs.
+- **Hardware:** Raspberry Pi 3B / 3B+ / Zero 2 W + 5MP OV5647 Camera Module mounted on a 30 cm stand + BCM24/25 indicator LEDs + BCM23 buzzer driver + BCM12 scan box lighting switch + 1.54" SPI ST7789 display. Detailed schematics in [Hardware Peripherals (18-hardware-peripherals.md)](18-hardware-peripherals.md).
 - **Edge-First CV Pipeline (OpenCV):**
   - Camera lens undistortion using calibrated intrinsic parameters ($K, D$).
   - 4-corner ArUco homography warp to normalized 200 DPI A4 canvas ($1654 \times 2339$).

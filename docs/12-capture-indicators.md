@@ -34,13 +34,15 @@ Acceptance means image quality passed; it does not mean exam answers were correc
 ## Pin mapping and current LED wiring
 
 BCM GPIO numbers differ from physical header positions. Disconnect Pi power before
-changing the circuit.
+changing the circuit. For the complete multi-peripheral map including scan box lighting
+(BCM12) and the ST7789 display (SPI0), see [Hardware Peripherals (18-hardware-peripherals.md)](18-hardware-peripherals.md).
 
 | Function | BCM GPIO | Physical pin | Current connection |
 | --- | ---: | ---: | --- |
 | Green LED | 24 | 18 | Anode (+); cathode joins common LED resistor return |
 | Red LED | 25 | 22 | Anode (+); cathode joins common LED resistor return |
-| Buzzer control | 23 | 16 | Previously connected directly; remains input/undriven until driver is fitted |
+| Buzzer control | 23 | 16 | NPN low-side transistor driver (2N2222 + 1N4148 diode + 1kΩ/10kΩ resistors) |
+| Scan box lighting | 12 | 32 | TIP122 Darlington power switch (+ 1kΩ/10kΩ resistors); powers on pre-capture |
 | Ground | — | 6 (example) | Common ground; any Pi GND pin works |
 
 ```text

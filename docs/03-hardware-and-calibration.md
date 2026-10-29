@@ -1,9 +1,9 @@
 # Hardware Setup & Sensor Calibration Guide (`03-hardware-and-calibration.md`)
 
-For the green/red acceptance LEDs and TMB12A05 active buzzer, see the
-[indicator wiring guide](12-capture-indicators.md). The user confirmed physical
-LED operation on BCM24/25; indicators now pulse and return to off. The TMB12A05 on
-BCM23 requires a transistor driver for its published current budget and remains disabled.
+For the complete peripheral wiring schematics (acceptance LEDs, TMB12A05 active buzzer driver,
+BCM12 scan box lighting switch, and 1.54" SPI ST7789 display), see the
+[Hardware Peripherals Guide (18-hardware-peripherals.md)](18-hardware-peripherals.md) and
+[indicator wiring guide (12-capture-indicators.md)](12-capture-indicators.md).
 
 ## 1. Hardware Bill of Materials (BOM)
 
@@ -13,8 +13,11 @@ BCM23 requires a transistor driver for its published current budget and remains 
 | **Optical Sensor** | Raspberry Pi 5MP Camera Module v1.3 (**OV5647** sensor, $2592 \times 1944$ native resolution) | Primary optical imaging sensor capturing A4 exam sheets. |
 | **Camera Ribbon Cable** | Standard 15-pin CSI cable (or 22-pin adapter for Pi Zero 2 W) | High-bandwidth MIPI CSI-2 interface between camera and Pi. |
 | **Overhead Stand / Rig** | Rigid L-frame or 4-pillar gantry ($30\text{ cm}$ height, $32 \times 24\text{ cm}$ A4 baseplate) | Maintains fixed, repeatable optical geometry and eliminates handheld motion blur. |
-| **Diffused Illumination** | 5V USB Warm/Neutral White LED Strip with matte acrylic/paper diffuser | Provides uniform surface luminance ($<10\%$ variance) and eliminates pen ink glare. |
-| **Power Supply** | 5V 2.5A–3A Micro-USB Power Supply (or high-capacity Power Bank for portability) | Powers the Raspberry Pi and LED lighting strip on exhibition day. |
+| **Diffused Illumination** | 5V White LED Strip switched via BCM12 (TIP122 Darlington + 1kΩ/10kΩ resistors) with matte diffuser | Provides uniform surface luminance ($<10\%$ variance) and eliminates pen ink glare; energized pre-capture. |
+| **On-Device Display** | 1.54" IPS LCD ($240 \times 240$, Sitronix ST7789, SPI0 interface) | Provides real-time camera alignment, IP address, optical focus score, ArUco count, and instant OMR scores. |
+| **Audio Feedback** | TMB12A05 5V active magnetic buzzer + 2N2222 NPN driver + 1N4148 diode on BCM23 | Synchronized 250 ms auditory pulse confirming scan acceptance or rejection. |
+| **Visual Indicators** | 5mm Green (BCM24) and Red (BCM25) LEDs + shared 220 Ω resistor | Instant color-coded acceptance/rejection visual signaling. |
+| **Power Supply** | 5V 2.5A–3A Micro-USB Power Supply (or high-capacity Power Bank for portability) | Powers the Raspberry Pi, display, and LED lighting strip on exhibition day. |
 
 ---
 
