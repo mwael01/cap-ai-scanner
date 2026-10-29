@@ -23,8 +23,10 @@ class Settings(BaseSettings):
     camera_timeout_s: float = Field(default=10.0, gt=0, le=60)
     jpeg_quality: int = Field(default=95, ge=1, le=100)
     capture_dir: Path = EDGE_ROOT / "data" / "captures"
+    mock_image_dir: Path = EDGE_ROOT / "demo_images"
+    mock_sample: str = "demo-perfect"
 
-    @field_validator("capture_dir")
+    @field_validator("capture_dir", "mock_image_dir")
     @classmethod
     def resolve_capture_dir(cls, value: Path) -> Path:
         """Resolve configured relative paths from edge/, even outside that folder."""

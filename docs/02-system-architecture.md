@@ -1,8 +1,9 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
-> Target architecture: the HTTP endpoints, grading pipeline, and database below
-> are not implemented yet. See [the current phase roadmap](06-roadmap-and-stages.md)
-> and [Pi setup instructions](08-pi-setup.md) for runnable functionality.
+> The edge `/health`, `/preview`, and `/capture` endpoints are implemented, including
+> explicit mock-camera mode. The laptop backend, grading pipeline, and database
+> below remain target architecture. See [the edge service guide](10-edge-service-and-demo-mode.md)
+> and [the current phase roadmap](06-roadmap-and-stages.md) for runnable functionality.
 
 ## 1. Architectural Overview
 

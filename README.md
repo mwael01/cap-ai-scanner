@@ -13,13 +13,15 @@
 Implementation is proceeding through confirmed Raspberry Pi phases before model
 inference or hosting. Phase 1 is verified on the Pi and laptop: it adds the
 independent `edge/` environment, validated configuration, and a read-only dependency
-check. Phase 2 adds a camera capture/preview CLI and timing. Hardware acceptance is
-pending a camera frame timeout and physical stand setup. HTTP endpoints arrive in
-Phase 3.
+check. Phase 2 adds a camera capture/preview CLI and timing; physical-camera
+acceptance remains pending. Phase 3 adds `/health`, `/preview`, and `/capture`, plus
+explicit demo-image mode so development can continue without the camera. The Pi
+has been restored after reimaging, and the demo service is verified to start on boot.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
 - [Camera capture and preview](docs/09-pi-camera-capture.md)
+- [Edge HTTP service and demo mode](docs/10-edge-service-and-demo-mode.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
@@ -128,8 +130,9 @@ cap-ai-scanner/
 │   ├── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
 │   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned tooling
 │   ├── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
-│   └── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
-├── edge/                              # Lightweight environment, diagnostics, and camera CLI
+│   ├── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
+│   └── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
+├── edge/                              # Camera CLI, demo JPEGs, HTTP service, and boot unit
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard
 ├── notebooks/                         # (Planned) Colab/Kaggle training & sensor calibration notebooks

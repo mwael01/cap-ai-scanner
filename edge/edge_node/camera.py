@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -42,6 +43,14 @@ class CameraError(RuntimeError):
     """Capture failed or did not produce the required JPEG image."""
 
 
+class UnknownSampleError(CameraError):
+    """The requested demo sample is not in the catalog."""
+
+
+class SampleSelectionError(CameraError):
+    """Demo selection was requested while the physical camera is active."""
+
+
 @dataclass(frozen=True)
 class CapturedImage:
     jpeg: bytes
@@ -49,6 +58,8 @@ class CapturedImage:
     height: int
     capture_ms: float
     preview: bool
+    camera_mode: str = "rpicam"
+    sample_id: str | None = None
 
 
 def jpeg_dimensions(data: bytes) -> tuple[int, int]:
@@ -93,13 +104,16 @@ class RpicamCamera:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def capture(self, *, preview: bool = False) -> CapturedImage:
+    def capture(
+        self, *, preview: bool = False, sample: str | None = None
+    ) -> CapturedImage:
         """Return a validated JPEG and measured capture time, without saving it."""
         if self.settings.mock_camera:
             raise CameraError(
-                "MOCK_CAMERA=true: disk sample loading arrives in Phase 3. "
-                "Set MOCK_CAMERA=false to use the physical camera."
+                "MOCK_CAMERA=true: use the mock camera provider for demo images."
             )
+        if sample is not None:
+            raise SampleSelectionError("Sample selection requires MOCK_CAMERA=true.")
         width, height = PREVIEW_SIZE if preview else CAPTURE_SIZE
         command = [
             self.settings.camera_command,
@@ -157,12 +171,93 @@ class RpicamCamera:
         return CapturedImage(result.stdout, width, height, capture_ms, preview)
 
 
+@dataclass(frozen=True)
+class DemoSample:
+    id: str
+    label: str
+    capture_path: Path
+    preview_path: Path
+
+
+class MockCamera:
+    """Load paired JPEGs from disk; never start a camera process or resize on Pi."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        root = settings.mock_image_dir.resolve()
+        self.samples: dict[str, DemoSample] = {}
+        try:
+            catalog = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+            for item in catalog["samples"]:
+                sample_id = item["id"]
+                if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", sample_id):
+                    raise ValueError("Invalid demo sample ID")
+                if sample_id in self.samples:
+                    raise ValueError("Duplicate demo sample ID")
+                capture_path = (root / item["capture"]).resolve()
+                preview_path = (root / item["preview"]).resolve()
+                if capture_path.parent != root or preview_path.parent != root:
+                    raise ValueError("Demo image paths must stay in MOCK_IMAGE_DIR")
+                label = item["label"]
+                if not isinstance(label, str) or not label:
+                    raise ValueError("Missing demo label")
+                self.samples[sample_id] = DemoSample(
+                    sample_id, label, capture_path, preview_path
+                )
+            if settings.mock_sample not in self.samples:
+                raise ValueError("MOCK_SAMPLE is not in the demo catalog")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise CameraError(f"Demo catalog unavailable or invalid: {exc}") from exc
+
+    def _read(self, sample: DemoSample, *, preview: bool) -> bytes:
+        path = sample.preview_path if preview else sample.capture_path
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise CameraError(f"Demo image unavailable: {sample.id}") from exc
+        expected = PREVIEW_SIZE if preview else CAPTURE_SIZE
+        if jpeg_dimensions(data) != expected:
+            raise CameraError(
+                f"Demo image {sample.id} must be {expected[0]}x{expected[1]}"
+            )
+        return data
+
+    def check_ready(self) -> None:
+        """Validate the default capture/preview pair without capturing hardware."""
+        sample = self.samples[self.settings.mock_sample]
+        self._read(sample, preview=False)
+        self._read(sample, preview=True)
+
+    def capture(
+        self, *, preview: bool = False, sample: str | None = None
+    ) -> CapturedImage:
+        started = perf_counter()
+        sample_id = self.settings.mock_sample if sample is None else sample
+        if sample_id not in self.samples:
+            raise UnknownSampleError(
+                "Unknown demo sample; see available_samples in /health."
+            )
+        data = self._read(self.samples[sample_id], preview=preview)
+        width, height = PREVIEW_SIZE if preview else CAPTURE_SIZE
+        elapsed = (perf_counter() - started) * 1000
+        logger.bind(camera_mode="mock", sample_id=sample_id, capture_ms=elapsed).info(
+            "Loaded demo JPEG; timing measures disk loading, not physical capture"
+        )
+        return CapturedImage(data, width, height, elapsed, preview, "mock", sample_id)
+
+
+def create_camera(settings: Settings) -> RpicamCamera | MockCamera:
+    """Select the configured provider explicitly; never fall back automatically."""
+    return MockCamera(settings) if settings.mock_camera else RpicamCamera(settings)
+
+
 def main() -> int:
     """Save captures to disk and print one JSON record per image."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true", help="Save a 640x480 JPEG.")
     parser.add_argument("--output", type=Path, help="New JPEG path; never overwrites.")
     parser.add_argument("--count", type=int, default=1, help="Capture 1–100 images.")
+    parser.add_argument("--sample", help="Demo sample ID (requires MOCK_CAMERA=true).")
     args = parser.parse_args()
     if not 1 <= args.count <= 100:
         parser.error("--count must be between 1 and 100")
@@ -172,7 +267,7 @@ def main() -> int:
     logger.add(sys.stderr, format="{level} | {message} | {extra}")
     try:
         settings = Settings()
-        camera = RpicamCamera(settings)
+        camera = create_camera(settings)
         for _ in range(args.count):
             kind = "preview" if args.preview else "capture"
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -183,7 +278,7 @@ def main() -> int:
             if output.exists():
                 raise CameraError(f"Output already exists; choose a new path: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
-            image = camera.capture(preview=args.preview)
+            image = camera.capture(preview=args.preview, sample=args.sample)
             with output.open("xb") as stream:
                 stream.write(image.jpeg)
             print(
@@ -195,6 +290,8 @@ def main() -> int:
                         "height": image.height,
                         "bytes": len(image.jpeg),
                         "capture_ms": round(image.capture_ms, 2),
+                        "camera_mode": image.camera_mode,
+                        "demo_sample": image.sample_id,
                     }
                 ),
                 flush=True,

@@ -1,0 +1,22 @@
+[Unit]
+Description=Capstone scanner edge camera service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=admin
+Group=admin
+WorkingDirectory=/home/admin/cap-ai-scanner/edge
+EnvironmentFile=/home/admin/cap-ai-scanner/edge/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=UV_OFFLINE=true
+Environment=UV_PYTHON_DOWNLOADS=never
+ExecStart=/home/admin/.local/bin/uv run --locked --no-sync python -m edge_node
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

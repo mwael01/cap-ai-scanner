@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "samples": [
+    {
+      "id": "demo-perfect",
+      "label": "Correct marked answers (synthetic)",
+      "capture": "demo-perfect.jpg",
+      "preview": "demo-perfect-preview.jpg"
+    },
+    {
+      "id": "demo-partial",
+      "label": "Wrong, blank, and multiple marks (synthetic)",
+      "capture": "demo-partial.jpg",
+      "preview": "demo-partial-preview.jpg"
+    },
+    {
+      "id": "demo-skewed",
+      "label": "Rotated and dimmed sheet (synthetic)",
+      "capture": "demo-skewed.jpg",
+      "preview": "demo-skewed-preview.jpg"
+    }
+  ]
+}

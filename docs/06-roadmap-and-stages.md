@@ -10,14 +10,15 @@ confirmation before starting the next phase; do not push commits unless requeste
 | Phase | Deliverables | Acceptance gate | Status |
 | --- | --- | --- | --- |
 | 1. Reproducible environment | Independent `edge/` project, `uv.lock`, example configuration, task commands, setup documentation | Locked installation and environment checks pass on the laptop and Pi; no heavy ML dependencies | Passed; user confirmed |
-| 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software implemented; hardware acceptance pending camera frame timeout and stand positioning |
-| 3. Edge HTTP service | `/health`, `/preview`, `/capture`, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware | Planned |
+| 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software tested; physical acceptance deferred by user while the camera fault remains unresolved |
+| 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; awaiting user confirmation before Phase 4 |
 | 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, response telemetry | Blur and missing markers produce corresponding measurable changes | Planned |
-| 5. Reliable operation | systemd startup, timeouts, camera-busy handling, logs, recovery instructions | Reboot startup, repeated captures, and recovery tests pass | Planned |
+| 5. Reliable operation | Broader recovery and load tests, deployment refinement | Repeated captures and recovery tests pass | Basic systemd startup, capture deadline, busy response, and logs delivered with Phases 2–3; remaining hardening planned |
 
-Phase 2 is currently authorized. Wait for confirmation before Phase 3. The camera
-and stand are not positioned yet, so printed-page readability and document focus
-cannot be accepted from the current capture tests.
+The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
+Restore the edge environment and configure mock mode; do not resume physical camera
+troubleshooting during this phase. Wait for confirmation before Phase 4. Synthetic
+images establish integration behavior, not optical calibration or model accuracy.
 
 ## Later integration milestones
 

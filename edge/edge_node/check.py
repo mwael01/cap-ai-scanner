@@ -15,6 +15,7 @@ import uvicorn
 from loguru import logger
 from pydantic import ValidationError
 
+from edge_node.camera import CameraError, MockCamera, create_camera
 from edge_node.config import Settings
 
 REQUIRED_PACKAGES = (
@@ -65,14 +66,30 @@ def main() -> int:
     # Exercise the compiled OpenCV/NumPy interface, not just package metadata.
     gray = cv2.cvtColor(np.zeros((8, 8, 3), dtype=np.uint8), cv2.COLOR_BGR2GRAY)
     imports_ok = bool(fastapi.FastAPI and uvicorn.Config and gray.shape == (8, 8))
-    camera_command = shutil.which("rpicam-still")
+    camera_command = shutil.which(settings.camera_command)
+    demo_ready: bool | None = None
+    demo_error: str | None = None
+    if settings.mock_camera:
+        try:
+            camera = create_camera(settings)
+            if isinstance(camera, MockCamera):
+                camera.check_ready()
+                demo_ready = True
+        except CameraError as exc:
+            demo_ready = False
+            demo_error = str(exc)
     model_path = Path("/proc/device-tree/model")
     model = model_path.read_text().rstrip("\x00\n") if model_path.exists() else None
     passed = (
         imports_ok
         and aruco_available
         and not forbidden
-        and (not args.require_camera_tools or camera_command is not None)
+        and (
+            not args.require_camera_tools
+            or settings.mock_camera
+            or camera_command is not None
+        )
+        and demo_ready is not False
     )
     print(
         json.dumps(
@@ -86,6 +103,8 @@ def main() -> int:
                 "opencv_numpy_ok": imports_ok,
                 "forbidden_packages": forbidden,
                 "camera_command": camera_command,
+                "demo_camera_ready": demo_ready,
+                "demo_error": demo_error,
                 "settings": settings.model_dump(mode="json"),
             },
             indent=2,
