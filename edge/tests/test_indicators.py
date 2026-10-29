@@ -53,7 +53,7 @@ class IndicatorTests(unittest.TestCase):
         )
         self.addCleanup(self.indicators.close)
         self.green, self.red, self.buzzer = (
-            self.factory.pin(pin) for pin in (17, 27, 18)
+            self.factory.pin(pin) for pin in (24, 25, 23)
         )
 
     def assert_outputs(self, green: bool, red: bool, buzzer: bool) -> None:
@@ -185,7 +185,7 @@ class IndicatorTests(unittest.TestCase):
         for values in (
             {"indicator_mode": "auto"},
             {"buzzer_type": "auto"},
-            {"green_led_pin": 27},
+            {"green_led_pin": 25},
             {"buzzer_pin": 1},
             {"red_led_pin": 40},
         ):
@@ -234,13 +234,13 @@ class IndicatorTests(unittest.TestCase):
         )
         self.addCleanup(outputs.close)
         outputs.show("accepted", "good")
-        self.assertAlmostEqual(factory.pin(18).frequency, 523.25, places=1)
-        self.assertEqual(factory.pin(18).state, 0.5)
+        self.assertAlmostEqual(factory.pin(23).frequency, 523.25, places=1)
+        self.assertEqual(factory.pin(23).state, 0.5)
         self.timers[-1].fire()
-        self.assertFalse(factory.pin(17).state)
-        self.assertFalse(factory.pin(18).state)
+        self.assertFalse(factory.pin(24).state)
+        self.assertFalse(factory.pin(23).state)
         outputs.show("rejected", "bad")
-        self.assertAlmostEqual(factory.pin(18).frequency, 392.0, places=1)
+        self.assertAlmostEqual(factory.pin(23).frequency, 392.0, places=1)
 
 
 if __name__ == "__main__":

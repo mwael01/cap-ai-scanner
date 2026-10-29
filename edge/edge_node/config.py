@@ -30,9 +30,9 @@ class Settings(BaseSettings):
     quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
     quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
     indicator_mode: Literal["disabled", "mock", "gpio"] = "disabled"
-    green_led_pin: int = Field(default=17, ge=2, le=27)
-    red_led_pin: int = Field(default=27, ge=2, le=27)
-    buzzer_pin: int = Field(default=18, ge=2, le=27)
+    green_led_pin: int = Field(default=24, ge=2, le=27)
+    red_led_pin: int = Field(default=25, ge=2, le=27)
+    buzzer_pin: int = Field(default=23, ge=2, le=27)
     buzzer_enabled: bool = True
     buzzer_type: Literal["active", "passive"] = "active"
     indicator_gpio_chip: int = Field(default=0, ge=0)

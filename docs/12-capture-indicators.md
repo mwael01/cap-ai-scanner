@@ -114,7 +114,7 @@ INDICATOR_GPIO_CHIP=0
 LEDs still pulse and time out normally. `BUZZER_TYPE=active` uses GPIO Zero `Buzzer`
 for steady on/off voltage. The optional `passive` type uses `TonalBuzzer` PWM (C5
 for success, G4 for failure) with the same pulse clock. Use `active` for TMB12A05.
-Source-default pins remain BCM17/27/18; the Pi overrides them as shown above.
+Source defaults and `.env.example` now match this wiring (BCM24/25/23).
 All three configured pin numbers must be distinct.
 
 After the driver is wired, set `BUZZER_ENABLED=true` and restart the service.

@@ -38,6 +38,9 @@ FORBIDDEN_PACKAGES = {
     "onnxruntime-gpu",
     "optimum",
     "sentence-transformers",
+    "tensorflow",
+    "keras",
+    "jax",
 }
 
 

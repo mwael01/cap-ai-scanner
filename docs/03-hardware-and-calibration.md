@@ -65,7 +65,7 @@ To impress the judges and earn full marks on sensing and measurements, we perfor
   2. Capture $15\text{–}20$ images at varying angles and positions under the stand.
   3. Run `cv2.findChessboardCorners` and `cv2.calibrateCamera` to compute the intrinsic camera matrix $K$ and distortion vector $D$:
      $$K = \begin{bmatrix} f_x & 0 & c_x \\ 0 & f_y & c_y \\ 0 & 0 & 1 \end{bmatrix}, \quad D = [k_1, k_2, p_1, p_2, k_3]$$
-  4. Save `camera_calibration.npz` in `backend/app/cv/assets/` and apply `cv2.undistort()` prior to ArUco detection.
+  4. Save `camera_calibration.npz` in `edge/calibration/` (undistortion runs on the Pi) and apply `cv2.undistort()` prior to ArUco detection.
 
 ### Calibration 3: Radiometric & Illumination Uniformity Calibration
 - **Objective:** Eliminate directional shadows and uneven lighting across the A4 surface so OMR thresholding and handwriting contrast remain invariant to ambient room light.

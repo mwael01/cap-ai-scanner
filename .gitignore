@@ -24,7 +24,7 @@ frontend/dist/
 *.onnx
 *.safetensors
 !backend/app/ml/assets/*.json
-!backend/app/cv/assets/*.npz
+!edge/calibration/*.npz
 
 # IDE / Environment
 # .env

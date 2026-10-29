@@ -10,7 +10,7 @@ Type=simple
 User=admin
 Group=admin
 WorkingDirectory=/home/admin/cap-ai-scanner/edge
-EnvironmentFile=/home/admin/cap-ai-scanner/edge/.env
+EnvironmentFile=-/home/admin/cap-ai-scanner/edge/.env
 Environment=PYTHONUNBUFFERED=1
 Environment=UV_OFFLINE=true
 Environment=UV_PYTHON_DOWNLOADS=never

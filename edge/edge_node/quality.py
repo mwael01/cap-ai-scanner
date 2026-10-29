@@ -1,4 +1,8 @@
-"""Small, measured pre-checks; no warping, scoring, or model inference on the Pi."""
+"""Small, measured capture pre-checks (sharpness, ArUco IDs 0-3, 3x3 lighting).
+
+Warping and local OMR belong in separate edge modules (Milestone 6); heavy model
+inference never runs on the Pi.
+"""
 
 from collections import Counter
 
