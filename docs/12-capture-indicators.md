@@ -1,6 +1,14 @@
 # Capture Acceptance Indicators — Phase 4 Extension
 
-The Pi drives real acceptance LEDs on **BCM24 (green)** and **BCM25 (red)**.
+> [!NOTE]
+> **Architecture Update (Milestone 7.8 Migration):**
+> Discrete green/red LEDs on BCM24 and BCM25 are retired in Milestone 7.8. Visual feedback
+> is migrated completely to the 1.54" SPI ST7789 full-color display ($240 \times 240$ IPS LCD),
+> which renders color-coded acceptance/rejection banners, real-time focus scores, and local OMR grades.
+> Auditory feedback is provided exclusively by the BCM23 buzzer via its 2N2222 transistor driver.
+> See [Hardware Peripherals (18-hardware-peripherals.md)](18-hardware-peripherals.md) for the active specification.
+
+The Pi previously drove acceptance LEDs on **BCM24 (green)** and **BCM25 (red)**.
 The user confirmed their wiring and correct colours. They share a **220 Ω resistor
 in the common LED ground return**. The buzzer on **BCM23** is now identified as
 **TMB12A05**, an active magnetic buzzer; physical sound remains disabled until a

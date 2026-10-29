@@ -66,7 +66,7 @@ Keep all code strictly organized inside these top-level directories:
    - Local persistence layer (SQLite `scanner_local.db` or JSON store).
    - Implemented student roster/CSV import, assignments, student QR identification with manual fallback, unassigned review, grading revisions, and individual progress APIs (Milestone 7.5).
    - Supabase sync client (uploads local records and images when online).
-   - Physical hardware indicators & peripherals (BCM24 green LED, BCM25 red LED, BCM23 buzzer driver, BCM12 scan box lighting switch, and 1.54" SPI ST7789 display; see `docs/18-hardware-peripherals.md`).
+   - Physical hardware indicators & peripherals (BCM23 buzzer driver, BCM12 scan box lighting switch, and 1.54" SPI ST7789 display; see `docs/18-hardware-peripherals.md`).
    - HTTP endpoints (`GET /health`, `GET /preview`, `POST /capture`, `POST /quality`, `GET /local-dashboard`) + Local Edge Preview Dashboard.
 2. `backend/` — Cloud Heavy AI Scoring Microservice (Hugging Face Spaces):
    - `app/api/` — REST endpoints for heavy scoring jobs (`POST /score-heavy`), re-grading, and calibration verification.

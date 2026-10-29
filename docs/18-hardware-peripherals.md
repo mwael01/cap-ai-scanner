@@ -25,8 +25,8 @@ header (Raspberry Pi 3B / 3B+ / Zero 2 W):
 | **BCM 12** | **Pin 32** | **Scan Box Illumination Switch** | **TIP122 NPN Darlington Base** | 3.3V active-high switch ($\approx 2.6\text{ mA}$) |
 | **BCM 17** | **Pin 11** | Display Hardware Reset (`RST`) | ST7789 Display `RES` / `RST` | 3.3V active-low reset |
 | **BCM 23** | **Pin 16** | **Audio Acceptance Buzzer** | **2N2222 NPN Driver Base** | 3.3V active-high pulse ($\approx 2.6\text{ mA}$) |
-| **BCM 24** | **Pin 18** | Visual Acceptance Indicator | Green 5mm LED | 3.3V active-high through shared 220 Ω return |
-| **BCM 25** | **Pin 22** | Visual Rejection Indicator | Red 5mm LED | 3.3V active-high through shared 220 Ω return |
+| **BCM 24** | **Pin 18** | *Unassigned / Free* | *Retired (discrete LEDs replaced by ST7789 display)* | GPIO line unconfigured / pulled down |
+| **BCM 25** | **Pin 22** | *Unassigned / Free* | *Retired (discrete LEDs replaced by ST7789 display)* | GPIO line unconfigured / pulled down |
 | **BCM 27** | **Pin 13** | Display Data/Command Select (`DC`) | ST7789 Display `DC` | 3.3V logic (Low = Command, High = Data) |
 
 ```text
@@ -40,9 +40,9 @@ Raspberry Pi 40-Pin Header Layout
     ST7789 RES <- GPIO 17 (Pin 11)  [●] [ ]  GPIO 18 (PCM CLK) (Pin 12)
      ST7789 DC <- GPIO 27 (Pin 13)  [●] [●]  GND (Pin 14)
                    GPIO 22 (Pin 15) [ ] [●]  GPIO 23 (Pin 16) -> Buzzer NPN Base
-             +3.3V Power (Pin 17)   [ ] [●]  GPIO 24 (Pin 18) -> Green LED Anode
+             +3.3V Power (Pin 17)   [ ] [ ]  GPIO 24 (Pin 18) [Free / Retired LED]
    ST7789 MOSI <- GPIO 10 (Pin 19)  [●] [●]  GND (Pin 20)
-                   GPIO 9 (Pin 21)  [ ] [●]  GPIO 25 (Pin 22) -> Red LED Anode
+                   GPIO 9 (Pin 21)  [ ] [ ]  GPIO 25 (Pin 22) [Free / Retired LED]
    ST7789 SCLK <- GPIO 11 (Pin 23)  [●] [●]  GPIO 8 (Pin 24) -> ST7789 CS
                        GND (Pin 25) [●] [ ]  GPIO 7 (Pin 26)
                    GPIO 0 (Pin 27)  [ ] [ ]  GPIO 1 (Pin 28)
@@ -216,23 +216,29 @@ stateDiagram-v2
 ## 5. Milestone 7.8 Implementation & Acceptance Gate Plan
 
 ### 5.1 Deliverables
-1. **Buzzer Activation:**
+1. **Retire Discrete LED Feedback (BCM24 & BCM25 Removal):**
+   * Deprecate discrete green/red LED hardware indicators and remove associated breadboard components (LEDs and shared 220 Ω resistor).
+   * Refactor edge indicator service (`indicators.py` / `config.py`): remove discrete LED pin drive logic and migrate all visual signaling exclusively to the 1.54" ST7789 display.
+   * Free up BCM24 (Pin 18) and BCM25 (Pin 22) for future expansion.
+2. **Buzzer Activation (Audio Feedback):**
    * Enable `BUZZER_ENABLED=true` in `edge/.env`.
-   * Verify synchronized single-pulse audible feedback ($250\text{ ms}$) on accepted scans and error patterns.
-2. **Scan Box Lighting Module (`edge/edge_node/lighting.py`):**
+   * Verify synchronized single-pulse audible feedback ($250\text{ ms}$) on accepted scans and error patterns via the 2N2222 transistor driver on BCM23.
+3. **Scan Box Lighting Module (`edge/edge_node/lighting.py`):**
    * Configurable settings: `LIGHTING_PIN=12`, `LIGHTING_ENABLED=true`, `LIGHTING_WARMUP_MS=80`.
    * Integrated into `/capture`, `/quality`, and `/grade` pipelines.
    * Added to `reset_outputs.py` for guaranteed low-state cleanup on system stop or crash.
-3. **Display Driver & UI Engine (`edge/edge_node/display.py`):**
+4. **Display Driver & UI Engine (`edge/edge_node/display.py`):**
    * Background display task decoupled from capture timing (prevents SPI drawing from blocking $< 1.0\text{s}$ grading).
    * Standby, capture, quality, and score screens rendered with Pillow.
+   * Serves as the primary high-visibility visual feedback mechanism, replacing simple blink patterns with rich full-screen color-coded states and metrics.
    * Graceful fallback when SPI is disabled or display is disconnected.
-4. **Diagnostic & Self-Test Suite:**
+5. **Diagnostic & Self-Test Suite:**
    * `make edge-peripherals-test`: CLI command to test buzzer beep, LED strip pulse, and display test pattern on physical hardware.
-   * Unit tests exercising mock modes for display and lighting without requiring physical SPI or GPIO.
+   * Unit tests exercising mock modes for display, lighting, and buzzer without requiring physical SPI or GPIO.
 
 ### 5.2 Acceptance Criteria
+* **Feedback Architecture:** Visual feedback is rendered entirely on the ST7789 display ($240 \times 240$ IPS LCD), paired with synchronized acoustic beeps from the BCM23 buzzer; discrete LEDs on BCM24/BCM25 are fully disconnected and unasserted.
 * **Audio:** Buzzer emits a clean, audible $250\text{ ms}$ tone without loading the Pi GPIO pad or inducing voltage drops on the 3.3V rail.
 * **Lighting:** BCM12 energizes the LED strip immediately before exposure, stabilizes illumination across the sheet, and switches off immediately after capture.
 * **Display:** ST7789 renders 60fps status screens, updates IP address and grading scores within $150\text{ ms}$ of completion, and consumes $< 15\text{ MB}$ RSS memory.
-* **Reliability:** All existing 93+ tests pass on both laptop and Raspberry Pi. Unsupervised service stop or reboot leaves BCM12, BCM23, BCM24, and BCM25 low with pull-down bias.
+* **Reliability:** All existing 108 tests pass on both laptop and Raspberry Pi. Unsupervised service stop or reboot leaves BCM12 and BCM23 low with pull-down bias.
