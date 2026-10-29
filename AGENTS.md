@@ -14,7 +14,7 @@ This file provides essential architectural context, constraints, and coding conv
   - **DO** prioritize deterministic demo reliability, clean modular code, clear visual overlays (bounding boxes, confidence scores, calibration charts), and an **Edge-First Hybrid Architecture**:
     - **Edge-First Local Processing on Raspberry Pi:** Captures 5MP frames, validates sharpness & ArUco markers, runs **local homography warping, ROI slicing, visual annotation, and local OMR bubble grading** directly on-device using OpenCV in $< 800\text{ ms}$.
     - **Offline-Only Mode & Local Persistence:** Operates 100% offline using a **local SQLite database (`scanner_local.db`) or structured JSON files** on the Pi to store scans, scores, and annotated overlays.
-    - **Supabase Cloud Sync (When Online):** Synchronizes local submissions, question scores, and raw/annotated images to **Supabase** (Postgres DB + `exam-scans` Storage Bucket) whenever internet connectivity is enabled.
+    - **Supabase Cloud Sync (When Online):** Synchronizes submissions, scores and images to **Supabase**, plus bidirectional student rosters, groups, assignments and grading revisions. Concurrent edits require teacher resolution.
     - **Hugging Face Spaces (Heavy AI Microservice):** Offloads heavy deep-learning workloads (fine-tuned **`TrOCR`** for handwriting OCR and **`DeBERTa-v3`** for semantic essay grading) only when exams contain handwritten or essay sections.
     - **Google Colab (T4 GPU):** Dedicated environment for model training, dataset curation, fine-tuning, and ONNX export.
     - **Vercel Web Dashboard:** Public online dashboard for teachers featuring deep student performance analytics and exam/answer-key management.
@@ -38,7 +38,7 @@ This file provides essential architectural context, constraints, and coding conv
 ### 2.2 Cloud Services & Heavy AI Inference Tier
 - **Supabase Cloud (PostgreSQL + Storage Bucket):**
   - Project configured with **RLS disabled / public access** with the standard `anon` key.
-  - Persistent tables for `exams`, `questions`, `submissions`, `submission_answers`, and `calibration_logs`.
+  - Planned tables also include students, classes, subjects, enrollments, logical assessments, assignments and grading/link history. See [the agreed student specification](docs/16-students-and-progress.md) for the SQLite/Supabase mapping; the deployed SQLite schema remains version 1 until Milestone 7.5.
   - Public Storage Bucket (`exam-scans`) holding `/raw/`, `/warped/`, `/crops/`, and `/annotated/` images synced from the edge.
 - **Hugging Face Spaces (Heavy AI Scoring Microservice):**
   - Runs inside `backend/` packaged as a containerized FastAPI application on Hugging Face Spaces.
@@ -64,6 +64,7 @@ Keep all code strictly organized inside these top-level directories:
    - Local CV engine (lens undistortion, ArUco homography warp, ROI slicer, visual overlay annotator).
    - Local AI OMR engine (pixel-density bubble and checkbox classification).
    - Local persistence layer (SQLite `scanner_local.db` or JSON store).
+   - Planned student roster/CSV import, assignments, student QR identification with manual fallback, unassigned review, and individual progress APIs (Milestone 7.5).
    - Supabase sync client (uploads local records and images when online).
    - Physical hardware indicators (BCM24 green LED, BCM25 red LED, BCM23 buzzer support).
    - HTTP endpoints (`GET /health`, `GET /preview`, `POST /capture`, `POST /quality`, `GET /local-dashboard`) + Local Edge Preview Dashboard.
@@ -72,7 +73,8 @@ Keep all code strictly organized inside these top-level directories:
    - `app/ml/` — Model wrappers for Handwriting OCR (`TrOCR`) and Semantic Essay Grading (`DeBERTa`/`SBERT`) + constructive feedback generator.
    - `app/db/` — Supabase client configuration and schema definitions (SQLModel / Pydantic models).
 3. `frontend/` — Online Teacher Web Dashboard (Vercel):
-   - **Student Performance Analytics:** Score distributions (histograms), question difficulty & discrimination index, rubric concept mastery radar, and student roster.
+   - **Student Management & Performance:** Roster CRUD/archive, CSV preview/import, multiple class memberships, individual exam history, subject trends, class comparisons and reports. The local dashboard must offer the same core tools using locally available data.
+   - **Class Analytics:** Retain score distributions, question difficulty/discrimination indices and rubric concept mastery charts alongside the student tools.
    - **Exam & Rubric Management:** Create exams, define MCQ/TF answer keys, configure short-answer & essay rubrics (model answers, keyword weights), and trigger dynamic live re-grading.
    - **Live Scanner & Telemetry View:** Incoming submission stream, response times, sharpness scores, and illumination uniformity.
    - **Annotated Exam Viewer:** Warped sheet with interactive vector bounding boxes, OCR transcriptions, rubric breakdowns, and student feedback.
@@ -120,3 +122,19 @@ Whenever implementing or modifying features, ensure these exhibition requirement
 2. **Input-to-Output State Visibility:** Every change in input (blurry image, skewed paper, different handwritten answers, changed answer key, modified essay rubric) must produce an immediately visible change in system state on the UI.
 3. **Rubric & Dataset Traceability:** Model inference outputs must map clearly to the teacher's rubric criteria and produce constructive textual feedback for the student.
 4. **Teacher Usability & Analytics:** The dashboard must empower teachers with actionable classroom performance metrics (difficulty indices, error misconceptions) and frictionless exam creation.
+
+## 6. Agreed Student and Progress Requirements (Planned)
+
+The source of truth is [Students and Progress](docs/16-students-and-progress.md).
+Implement the roster foundation in Milestone 7.5 before expanding cloud sync.
+Keep stable internal student UUIDs separate from required school/teacher ID text
+and name; email is optional. Support CSV previewed updates, multiple groups and
+subjects, student QR sheets with manual fallback, and retained unassigned scans.
+Do not infer identity from name/email or invent profiles from legacy IDs.
+
+Progress uses the latest final attempt per logical exam and its approved grading
+revision. Use points-weighted totals; missing assignments count as zero only after
+their deadline or teacher closure. Pending submitted work is not missing. Keep
+teacher corrections with a reason and original grading history. Local and online
+interfaces must agree on these calculations. Preserve the deployed schema-v1
+records/images and existing verification evidence during the future migration.

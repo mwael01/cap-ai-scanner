@@ -2,6 +2,11 @@
 
 > Edge capture, quality checks, indicators, local CV/OMR, and SQLite persistence are implemented. Successful grades, exam/key snapshots, student IDs, and JPEGs survive restarts and reboot. See [local OMR](14-local-omr.md) and [offline persistence](15-local-persistence.md) for current contracts and measured limits. Cloud sync, heavy AI, and dashboards remain later milestones; physical-camera calibration remains deferred.
 
+> [Student rosters and progress](16-students-and-progress.md) are an agreed,
+> unimplemented extension. Milestone 7.5 will add the local student foundation and
+> schema-v2 migration before cloud sync; Milestones 8, 10 and 11 will mirror it in
+> Supabase and both dashboards. Current student IDs are still free-text fields.
+
 ---
 
 ## 1. Architectural Overview
@@ -39,6 +44,9 @@ sequenceDiagram
     end
 
     opt When Online (Sync Enabled)
+        OnlineUI->>SupaDB: Roster edits, assignments & reviewed corrections (planned)
+        SupaDB-->>Edge: Pull roster, assignments, grading metadata & revisions
+        Edge->>SupaDB: Push local edits; surface conflicts for teacher resolution
         Edge->>SupaStorage: Upload raw.jpg, warped.jpg, & annotated.jpg
         Edge->>SupaDB: Upsert Submission & Question Results
         SupaDB-->>OnlineUI: Realtime Subscription pushes to Teacher Dashboard
@@ -63,9 +71,12 @@ sequenceDiagram
   - Stores exam/key snapshots, submissions, per-question results and JPEG BLOBs atomically in **`edge/data/scanner_local.db`**, using WAL and FULL synchronization.
   - Provides paginated local history, persistent image URLs, manual student IDs, disk-reserve checks and pending-sync metadata without internet. Heavy AI and graphical dashboards remain separate milestones.
 - **Cloud Sync Agent:**
-  - Background worker that detects internet connectivity and synchronizes pending local submissions and images to Supabase Storage and PostgreSQL.
+  - Planned background worker synchronizes submissions/images and bidirectional student, membership, assignment and grading/link changes. Stable IDs and revisions prevent duplicate deliveries; conflicts need teacher resolution.
 - **Local Edge Dashboard:**
   - Served directly from `http://<pi-ip>:8001/` for fast camera alignment (`/preview`), instant sensor pre-checks, and immediate locally scored results.
+  - Planned roster/CSV import, multiple teaching groups, QR/manual identification,
+    unassigned review, score corrections and student progress. Offline reports use
+    known local metadata with explicit freshness/coverage status.
 
 ### Tier 2: Cloud Persistence & Storage (Supabase BaaS)
 - **Zero-Friction Access:** Configured with **no user authentication** and **no Row-Level Security (RLS)**. The public `anon` key allows direct reading, writing, and real-time event subscriptions from both the edge node and web dashboard.
@@ -90,6 +101,9 @@ sequenceDiagram
   - **Exam & Rubric Manager:** Upload exam templates, visually configure MCQ/TF keys, write essay rubrics, and dynamically re-grade submissions.
   - **Live Submission Viewer:** Zoomable vector bounding box inspection, student feedback breakdown, and CSV/PDF export.
   - **Sensor Calibration Hub:** Interactive charts verifying the 4 measurable capstone design requirements.
+  - **Students & Progress:** Names/school IDs/optional emails, CSV preview/import,
+    group memberships, assigned exams, individual history, teacher review and
+    reports. Local/online summaries share the [agreed calculations](16-students-and-progress.md#5-progress-and-grading-policy).
 
 ---
 
@@ -176,7 +190,28 @@ schema sketches have been replaced by this implementation. Cloud tables remain a
 separate Milestone 8 design.
 
 ### 5.2 Supabase Cloud Schema (PostgreSQL — Public / No RLS)
-- Symmetrical relational schema supporting cloud aggregation, JSONB rubric definitions, Supabase Storage URLs, and class analytics queries across multiple student submissions.
+
+The cloud schema remains planned. It must mirror the roster, membership,
+assignment, logical-assessment/version and grading-history relationships in
+[the shared schema specification](16-students-and-progress.md#2-matching-sqlite-and-supabase-data-models),
+alongside submissions, answers, calibration logs and image storage references.
+Use the same stable IDs locally/cloud-side and indexed foreign keys. Preserve
+the existing public/no-login/no-RLS application-table requirement.
+
+### 5.3 Proposed student foundation (Milestone 7.5)
+
+SQLite schema v1 above remains deployed. Proposed v2 adds canonical students,
+classes, subjects, enrollments, assessments, assignments and grading/link history.
+The existing immutable `local_exams` rows remain exam versions under logical
+assessments; public exam/capture IDs and original reports/JPEGs remain unchanged.
+Student references are nullable so legacy/unidentified scans can be retained and
+linked through teacher review. No names/emails are inferred during migration.
+
+Progress selects one latest final attempt per logical exam, then its approved
+grading revision. Use points weighting and missing zeros after deadline/closure.
+Class changes do not rewrite assignment audiences; pending work and unavailable
+local history must not become false missing zeros. Exact fields, planned
+interfaces, migration steps and acceptance scenarios are in the student spec.
 
 ---
 

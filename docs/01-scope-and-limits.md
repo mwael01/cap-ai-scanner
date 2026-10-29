@@ -22,9 +22,10 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
   3. **Radiometric / Illumination Calibration:** Gray-card / white-sheet luminance uniformity mapping and CLAHE / white-balance correction under the LED rig.
 
 ### 2.2 Exam Sheet Template & Question Types
+
 - **Standardized Single-Page A4 Template:** Custom printable PDF exam template featuring:
   - **4 Corner ArUco Markers** (`DICT_4X4_50`, IDs 0, 1, 2, 3) for deterministic homography alignment regardless of paper rotation or slight skew.
-  - **Student ID Block:** 4-digit handwritten or OMR student ID box.
+  - **Student Identity Block:** Planned student QR plus human-readable school/teacher ID and name. Legacy handwritten ID sheets use manual roster selection; QR does not require handwriting OCR. See [student identification](16-students-and-progress.md#4-assignment-qr-identification-and-review).
   - **Section A — Multiple Choice (OMR Bubbles):** 5–10 questions with choices A, B, C, D.
   - **Section B — True/False & Matching Grid:** 5 True/False or matching tick/cross boxes.
   - **Section C — Short Handwritten Answers:** 2–3 single-line boxes for English keywords, numbers, or short phrases.
@@ -39,8 +40,13 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
 - **Rubric Proof ($\ge 80\%$ Accuracy):** Saved training curves, confusion matrices, F1 scores, and Quadratic Weighted Kappa (QWK) / Pearson correlation charts achieving **$\ge 85\%$ overall accuracy**.
 
 ### 2.4 Cloud Infrastructure & Dual Web Dashboards
+
+The [student specification](16-students-and-progress.md) is the agreed extension
+to both dashboards and databases. Milestone 7 currently stores free-text IDs;
+the student foundation, QR templates, and proposed schema v2 remain planned.
+
 - **Zero-Friction Cloud Persistence & Sync (Supabase):**
-  - **PostgreSQL Database:** Stores exams, questions, answer keys, rubrics, submissions, and sensor calibration metrics.
+  - **PostgreSQL Database:** Stores students, groups/subjects, memberships, logical exams and immutable key versions, assignments, submissions, grading/link history, rubrics and calibration metrics. SQLite mirrors the student relationships for offline work.
   - **Public Storage Bucket (`exam-scans`):** Stores high-resolution raw 5MP captures, warped A4 sheets, cropped handwriting ROIs, and annotated visual overlays synced from the Pi.
   - **Zero Auth / Open RLS:** Configured strictly without login or Row-Level Security barriers so teachers, students, and judges can use the system immediately without authentication friction.
 - **Online Teacher Dashboard (Hosted on Vercel):**
@@ -54,6 +60,23 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
   - Shows real-time edge quality pre-check diagnostics (Laplacian focus score, ArUco corner indicators 0–3, and 3x3 lighting uniformity).
   - Renders immediate locally scored results from the local SQLite/JSON database with overlay bounding boxes.
   - Displays cloud synchronization status and an **Offline Mode toggle**.
+
+### 2.5 Student Management and Longitudinal Progress
+
+- Both dashboards support required school/teacher ID and name, optional email,
+  profile edits/archive, multiple class/group memberships, subjects and CSV
+  import with previewed updates. Stable internal UUIDs keep grades linked when
+  profile fields change. Email delivery and student accounts are not included.
+- Teachers assign exams to an explicit student/cohort snapshot. Student QR
+  identification has manual fallback; unresolved scans are retained for review.
+- Individual profiles show all attempts, subject trends, class comparisons,
+  question/topic breakdowns, feedback and CSV/PDF reports. Teacher corrections
+  require a reason and retain the original automated grading history.
+- Use latest final attempts, weighted by possible points. A missing assigned exam
+  counts as zero after its deadline/closure; pending submitted work is separate.
+  Data not downloaded to the Pi must not be treated as a missing submission.
+- Roster synchronization is bidirectional, with teacher-resolved edit conflicts.
+  Historical records survive student archive, class transfers and sync retries.
 
 ---
 
@@ -83,3 +106,6 @@ The project is considered **100% complete** when:
 4. A teacher or judge can modify the answer key or rubric in the Online Dashboard and immediately observe the dynamic update in student scores and feedback.
 5. The teacher can explore the **Class Analytics** view to inspect question difficulty, concept mastery, and export class reports.
 6. The team can open the **Calibration & Evaluation Hub** showing documented sensor calibration curves and **$\ge 85\%$ model accuracy** across the evaluation dataset.
+7. A teacher can import/edit a roster in either dashboard, identify a student by
+   QR or manual fallback, review unassigned work, and inspect that student's
+   progress across exams with identical calculation rules locally and online.

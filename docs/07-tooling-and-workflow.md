@@ -101,13 +101,22 @@ Do not install `uvicorn[standard]` or GUI OpenCV extras without a demonstrated n
 
 ## Planned tooling
 
-Local CV/OMR and SQLite persistence are implemented in Milestones 6–7. Cloud sync,
-heavy AI microservices, dashboards, and training notebooks follow:
-- **Cloud Persistence & Sync (Supabase):** Managed PostgreSQL schema and public Storage Bucket (`exam-scans`) with open RLS policies and public `anon` credentials (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), populated by the Pi's background sync client.
+Local CV/OMR and SQLite persistence are implemented in Milestones 6–7. The
+[student foundation](16-students-and-progress.md) is now Milestone 7.5, before
+cloud sync, heavy AI, dashboards and training notebooks. This documentation update
+adds no migration files, dependencies or runnable student commands.
+
+- **Student Foundation (SQLite v2):** Future backup/transactional migration, roster/CSV import, groups/subjects, assignments, QR/manual identification, review history and progress APIs. Preserve schema-v1 records and test offline/restart behavior before deployment.
+- **Cloud Persistence & Sync (Supabase):** Matching roster/assignment/history schema and public `exam-scans` bucket with the agreed no-login/no-RLS application model. Use public `anon` credentials and bidirectional metadata synchronization, idempotent uploads and teacher-resolved conflicts.
 - **Heavy AI Scoring Microservice (Hugging Face Spaces):** Containerized FastAPI service in `backend/` running ONNX Runtime / Optimum models (`TrOCR` handwriting OCR, `DeBERTa-v3` essay grading), managed with `uv` and tested with `pytest`.
 - **Model Training (Google Colab):** Jupyter notebooks in `notebooks/` leveraging free T4 GPUs for training, evaluation curves, and ONNX export.
-- **Online Teacher Dashboard (Vercel):** React + TypeScript + Vite + Tailwind + `shadcn/ui` in `frontend/`, managed with modern JS tooling and deployed to Vercel.
-- **Local Edge Dashboard (Raspberry Pi):** Lightweight embedded UI in `edge/` providing high-speed camera preview (`/preview`), instant sensor diagnostics, and locally scored result displays.
+- **Online Teacher Dashboard (Vercel):** React + TypeScript + Vite + Tailwind + `shadcn/ui` in `frontend/`, with roster/import/review/progress tools and class analytics.
+- **Local Edge Dashboard (Raspberry Pi):** Lightweight embedded UI in `edge/` with preview/diagnostics/results plus the same core student tools, bundled offline assets and local data freshness indicators.
+
+Future acceptance includes CSV update idempotency, QR/manual/unassigned flows,
+safe migration, corrected-grade history, deadline-based missing zeros, and matching
+local/cloud progress fixtures. Current 93-test evidence and the cold-start timing
+gap remain recorded in Milestone 7; planned features are not new passing tests.
 
 Add task commands as their services become runnable. Use Ruff for Python linting
 and formatting, and keep camera and API tests independent of physical hardware.

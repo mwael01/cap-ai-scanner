@@ -1,5 +1,10 @@
 # User Interface & Experience Specification (`05-ui-and-ux-spec.md`)
 
+> Target UI specification: neither dashboard is implemented yet. The current Pi
+> APIs and schema-v1 persistence are documented in [Milestone 7](15-local-persistence.md).
+> [Students and Progress](16-students-and-progress.md) defines the agreed roster,
+> identification, import, assignment and reporting behavior for both dashboards.
+
 ## 1. Dual Dashboard Philosophy
 
 To simultaneously satisfy **instant physical preview latency and sub-second local OMR grading** at the edge, alongside **rich pedagogical analytics** in the cloud without tethering a bulky laptop to the scanner, `cap-ai-scanner` splits its user experience into two distinct interfaces:
@@ -16,12 +21,14 @@ flowchart TD
 
     subgraph OnlineCloud["2. Online Teacher Dashboard (Hosted on Vercel)"]
         Analytics["Class & Student Performance Analytics"]
+        Students["Students, CSV Imports & Individual Progress"]
         ExamMgmt["Exam Template & Rubric Builder (Upload & Keys)"]
         SubmissionViewer["Annotated Bounding Box Viewer & Student Feedback"]
         CalibrationHub["Sensor Calibration & AI Accuracy Proof Hub"]
     end
 
     LocalStore -. "When Online: Auto-Sync Scans & Scores" .-> SupaStorage[("Supabase Storage")] & SupaDB[("Supabase DB")]
+    SupaDB -. "Roster / Assignments / Reviewed Results" .-> LocalStore
     LocalEdge -. "If Essay/Handwriting: Query Heavy AI" .-> HF[("Hugging Face Spaces AI")]
     HF -. "Sync Essay Scores" .-> SupaDB
     SupaDB --> OnlineCloud
@@ -35,11 +42,13 @@ The **Online Teacher Dashboard** (`frontend/`) is built with **React 18 + TypeSc
 
 ### 2.1 Core Views Overview
 
-The dashboard provides a top telemetry bar and **4 primary workspaces**:
+The dashboard provides a top telemetry bar and **5 primary workspaces**:
+
 1. **Class Analytics Hub** — Deep student performance metrics, difficulty distributions, and topic mastery.
-2. **Exam & Rubric Manager** — Upload new exams, set MCQ/TF answer keys, and configure essay rubrics.
-3. **Live Grading & Submission Studio** — Interactive sheet zoom/pan viewer with vector bounding boxes and OCR breakdown.
-4. **Sensor Calibration & AI Accuracy Hub** — Interactive calibration curves and $\ge 85\%$ model accuracy evidence.
+2. **Students & Progress** — Roster management, CSV imports, teaching groups, student profiles and cross-exam history.
+3. **Exam & Rubric Manager** — Upload exams, set keys/rubrics, assign cohorts and manage deadlines/closure.
+4. **Live Grading & Submission Studio** — Annotated exam viewer, QR/manual identification, unassigned queue and grading review.
+5. **Sensor Calibration & AI Accuracy Hub** — Interactive calibration curves and $\ge 85\%$ model accuracy evidence.
 
 ---
 
@@ -66,17 +75,54 @@ Designed specifically to empower teachers with actionable diagnostic insights in
 
 #### D. Student Roster Table & Report Export
 - **Searchable Roster:** Columns for `Student ID`, `Student Name`, `Total Score`, `Percentage`, `Letter Grade`, `Scan Latency`, and `Status`.
-- **Student Drill-Down Modal:** Clicking any student opens their complete submission with handwritten crops, TrOCR transcription, and teacher feedback.
+- **Student Drill-Down:** Clicking the student opens their cross-exam profile; clicking a score opens that exam's attempts, annotated images, transcriptions and feedback. Show final, pending, missing and unassigned states explicitly; provisional scores are not complete-exam grades.
 - **1-Click Export:** `[Export Grades to CSV]` and `[Print Complete Class Diagnostic Report (PDF)]`.
+
+Class and individual summaries use the same policy: one latest final attempt per
+logical exam, its approved grading revision, and points weighting. Missing assigned
+exams count as zero after deadline/closure. Pending submitted work and incomplete
+local downloads are separate states. Show the counted cohort and pending/missing
+counts with every aggregate; see [the calculation rules](16-students-and-progress.md#5-progress-and-grading-policy).
 
 ---
 
-### 2.3 View 2: Exam & Rubric Management (Upload & Key Editor)
+### 2.3 View 2: Students & Individual Progress
+
+- **Roster:** Search school ID/name, filter active/archived students and groups,
+  add/edit/archive profiles. School ID and name are required; email is optional.
+  A stable internal UUID retains history when a name or school ID is corrected.
+- **CSV Import:** Download a template, choose target groups, upload CSV, review
+  additions/updates/errors and confirm the validated batch. Preserve leading-zero
+  IDs and existing emails when cells are blank. Updates match school IDs; do not
+  merge by name/email. Other group memberships and historical grades survive.
+- **Classes & Subjects:** Manage both, allow multiple student memberships, and
+  retain historical membership/assignment context. Archive preserves past results.
+- **Student Profile:** Contact details, groups, exam/attempt timeline, subject/date
+  filters, percentage trends, weighted totals, completion/missing/pending counts,
+  class comparisons, question/topic breakdowns and links to feedback/annotated work.
+- **Review & Corrections:** Resolve unidentified work and uncertain answers.
+  Individual score/feedback corrections require a reason and retain the original
+  automated result plus revision history. Earlier attempts remain inspectable.
+- **Reports:** Export individual and filtered class CSV/PDF reports with score
+  scope, pending/missing counts and data freshness. Topic views require supplied
+  topic/rubric labels; unavailable information is not estimated or invented.
+- **Sync Conflicts:** Compare offline/online versions and choose a teacher-reviewed
+  resolution. Do not silently use the newest device timestamp.
+
+The same core tools belong in the local dashboard, using locally available data.
+
+### 2.4 View 3: Exam & Rubric Management (Upload & Key Editor)
 
 Allows educators to quickly deploy new exams and test keys without touching any backend code:
 
 #### A. Exam Template Creation & Upload
 - **Exam Details:** Form fields for Exam Title, Subject, Grade Level, and Total Points.
+- **Assignment:** Choose groups or students, snapshot the audience, set a due time
+  and optionally close the exam manually. Overlapping groups create one student
+  expectation. Later transfers/imports do not create retroactive missing exams.
+- **Identity Printing:** Generate student-specific PDFs with QR identity and
+  readable name/school ID. QR contains the internal UUID only; exam selection is
+  explicit. Old templates remain usable through manual identification.
 - **Template Layout Uploader:** Drag-and-drop an A4 exam template PDF or layout JSON defining the ArUco marker coordinates and question bounding boxes.
 
 #### B. Visual Objective Answer Key Builder
@@ -92,14 +138,19 @@ Allows educators to quickly deploy new exams and test keys without touching any 
 - **Feedback Templates:** Configure custom suggestions for students missing specific concepts.
 
 #### D. Dynamic Live Re-grading
-- **`[Save & Re-Grade All Submissions]` Button:** Modifying an answer key or rubric triggers an immediate re-evaluation job via the Hugging Face AI microservice, updating grades across existing submissions in real time. This directly fulfills the Capstone Requirement to *"demonstrate changes in system outputs as a function of changing inputs"*.
+- **`[Save & Re-Grade All Submissions]` Button:** Create an immutable key/rubric version and new grading revisions. Objective regrading uses the local OMR path; only handwriting/essay inference requires the heavy AI service. Show pending AI work when offline, while teacher review/corrections remain available locally. Updates must visibly change scores and feedback.
+- Keep logical exams separate from immutable key/rubric versions. Regrading appends
+  a grading revision to the same captured attempt; it must not add another exam
+  to a student's average. Preserve the original results and teacher correction reasons.
 
 ---
 
-### 2.4 View 3: Live Scanner & Submission Inspection Studio
+### 2.5 View 4: Live Scanner & Submission Inspection Studio
 
 #### Left Column: Interactive Annotated Sheet Canvas
 - **Action Bar:**
+  - Choose the exam and optionally a roster student for manual identification.
+    Show resolved QR identity before confirming a conflicting manual choice.
   - Primary: `[Scan from Raspberry Pi]` (dispatches IoT capture).
   - Secondary: `[Upload Exam Image]` (direct disk upload fallback via `react-dropzone`).
   - Canvas Modes: `[Raw 5MP Frame]` | `[Warped A4 Sheet]` | `[AI Bounding Box Overlay]`.
@@ -113,14 +164,20 @@ Allows educators to quickly deploy new exams and test keys without touching any 
 
 #### Right Column: Telemetry Strip & Question Breakdown
 - **Telemetry Badges:** End-to-end Response Time (e.g. `4.12s / 5.00s Target`), AI Confidence (`93.4%`), Sharpness (`168.4`), and Lighting Uniformity (`94.2%`).
-- **Score Card:** Extracted Student ID, Total Points, Percentage, and Letter Grade.
+- **Score Card:** QR/manual student identity with profile link, or an unassigned
+  badge; total points, grading scope, final/pending/review status and valid percentage.
 - **Detailed Question Cards:**
   - OMR Cards: Cropped bubble image, detected choice, and model confidence.
   - Handwriting Cards: Cropped handwriting crop beside the TrOCR transcription, matched concept pills (green), missing concept pills (red), and generated constructive feedback paragraph.
 
+An unreadable/missing/unknown QR preserves the accepted scan and grade in the
+unassigned queue when manual selection does not resolve it. Teachers link/correct
+identity through a recorded action. Identity uncertainty is distinct from image
+quality failure and does not discard an otherwise saved scan.
+
 ---
 
-### 2.5 View 4: Sensor Calibration & AI Accuracy Proof (Judges' Hub)
+### 2.6 View 5: Sensor Calibration & AI Accuracy Proof (Judges' Hub)
 
 1. **Sensor Calibration Sub-Tab:**
    - Interactive plot of **Laplacian Variance vs. Stand Distance ($15\text{–}45\text{ cm}$)** proving optimal focus at $30\text{ cm}$.
@@ -155,7 +212,7 @@ flowchart LR
   - **Fiducial Indicators:** 4 indicator pills for ArUco corners `[0] [1] [2] [3]`, lighting up green as soon as each corner is clearly visible in the frame.
   - **Lighting Uniformity Preview:** 3x3 grid brightness uniformity check warning against harsh room shadows.
 - **1-Click "Scan & Grade" Button:**
-  - Triggers full $2592 \times 1944$ capture (`POST /capture`).
+  - Triggers full $2592 \times 1944$ capture and durable grading (`POST /grade`).
   - Activates physical hardware indicators: one 250 ms green pulse on BCM24 for valid captures, or one 250 ms red pulse on BCM25 for rejected captures, with synchronized buzzer support.
   - Executes local homography warp, ROI slicing, and deterministic bubble grading in $< 800\text{ ms}$.
   - Saves the graded submission and generated OpenCV annotated JPEG into the local SQLite database (`scanner_local.db`).
@@ -165,3 +222,22 @@ flowchart LR
   - **Offline Mode Switch:** Allows the operator to force 100% offline grading during demos or unreliable Wi-Fi.
   - **Sync Badge:** Shows current cloud sync status (e.g., `[✓ Synced]` or `[3 Scans Queued for Sync]`), with a manual `[Sync Now]` button.
 - **Hardware Telemetry Strip:** Displays Pi CPU temperature, RAM usage, storage space, and camera mode (Physical OV5647 vs. Mock Demo Mode).
+
+### 3.2 Students and Progress Offline
+
+Provide the same core roster/profile/archive, CSV preview/import, class/subject
+membership, assignment, QR-printing/manual-identification, unassigned-review,
+teacher-correction and student-progress tools specified for the online workspace.
+Bundle scripts, styles and required assets so these flows need no internet.
+
+Use SQLite records and cached images. Show the last successful sync, queued edits,
+conflicts and incomplete history coverage; cloud-only images may be unavailable
+offline. Compute the same latest-final/points-weighted/missing-zero policy over a
+complete known metadata snapshot. Unknown or partially downloaded data is not a
+zero. Local edits survive restart and synchronize later with teacher-resolved
+conflicts. The student page and CSV/PDF reports identify their data freshness.
+
+The schema-v2/APIs/QR foundation is Milestone 7.5, sync is Milestone 8, and these
+dashboard flows ship in Milestones 10 and 11. None are deployed by the current
+documentation update. Keep the measured 1.21 s first-scan timing miss visible in
+telemetry; sub-second UI/scan timing remains a target pending integration.

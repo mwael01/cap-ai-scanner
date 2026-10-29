@@ -1,7 +1,8 @@
 # Implementation Roadmap and Phase Gates
 
 The capture-node phases, local CV/OMR, and SQLite persistence are implemented in
-mock mode. Cloud synchronization follows before heavy AI, hosting, and dashboards.
+mock mode. The agreed student foundation is Milestone 7.5, before expanded cloud
+synchronization, heavy AI, hosting, and dashboards.
 Each phase ends with verification evidence,
 updated documentation, and a focused local Git commit. Wait for the user's
 confirmation before starting the next phase; do not push commits unless requested.
@@ -18,6 +19,7 @@ confirmation before starting the next phase; do not push commits unless requeste
 | 5. Reliable operation | Recovery/error telemetry, endurance/burst checks, supervised restart and GPIO cleanup | Repeated captures and recovery tests pass | Passed in mock-camera / real-LED mode: 62 tests, 150 captures, burst, crash/stop recovery and reboot |
 | 6. Template and local CV/OMR | Printable A4 PDF, versioned ROIs, optional measured undistortion, local homography, objective scoring, crops and annotations | Synthetic scores and changed keys verified; Pi latency and memory measured | Passed in mock-camera / real-LED mode: 76 tests, 30 scans, p95 486.44 ms, peak 119.13 MiB, fresh-start and concurrent grading checks; [verification](14-local-omr.md) |
 | 7. Local persistence and offline mode | Atomic SQLite records/JPEGs, saved exam/key snapshots, manual student IDs, paginated history, disk-pressure handling | Offline grading, interrupted-write recovery, and data/image retention across restart/reboot | Passed in mock mode: 93 tests; restart/reboot persistence; 34 scans/204 verified images; repeated-run p95 750.65 ms. Cold first scan 1.21 s remains above target; [verification](15-local-persistence.md) |
+| 7.5. Student foundation | SQLite-v2 roster, classes/subjects, CSV preview/import, assignments, student QR/manual fallback, unassigned review, grading revisions and progress APIs | Migration preserves records/JPEGs; roster/import/QR/review/average scenarios and offline restart tests pass | Agreed specification only; implementation not started; [student plan](16-students-and-progress.md) |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
 Restore the edge environment and configure mock mode; do not resume physical camera
@@ -25,8 +27,10 @@ troubleshooting during these phases. The user subsequently authorized Phase 4.
 See [the quality verification record](11-edge-image-quality.md). Phase 5 was
 subsequently authorized and passed; see [the reliability record](13-edge-reliability.md).
 The user authorized Milestone 6 after reviewing the updated edge/cloud targets.
-The user subsequently authorized Milestone 7. Wait for confirmation before starting
-Milestone 8. Synthetic images establish integration behavior,
+The user subsequently authorized Milestone 7 and approved documentation of the
+student extension. This documentation step does not implement Milestone 7.5 or
+authorize a database migration. Wait for confirmation before implementing
+Milestone 7.5; cloud sync follows afterward. Synthetic images establish integration behavior,
 not optical calibration or model accuracy.
 The user also requested physical acceptance indicators and later identified the
 buzzer as TMB12A05 (active). Feedback must be brief, with both LEDs off afterward.
@@ -38,11 +42,12 @@ remains pending independently of Phase 5 software reliability.
 
 1. **Milestone 6: Standardized Template, Edge Homography Warp & Local OMR:** Implemented; see [the local OMR guide](14-local-omr.md). Optional measured lens correction is supported; physical calibration remains deferred.
 2. **Milestone 7: Local SQLite Persistence & Offline Mode:** Implemented; see [the persistence guide](15-local-persistence.md). Successful scans, scores, images, and exam snapshots persist locally without internet or a runtime laptop.
-3. **Milestone 8: Cloud Persistence & Sync Agent (Supabase):** Provision Supabase PostgreSQL schema and public Storage Bucket (`exam-scans`), and implement the Pi's background sync client to push local scans and scores to the cloud when online.
-4. **Milestone 9: Heavy AI Microservice (Google Colab Training & Hugging Face Spaces Serving):** Train TrOCR (handwriting OCR) and DeBERTa-v3 (essay grading) on Google Colab (T4 GPU), export ONNX models, and deploy the containerized FastAPI scoring microservice to Hugging Face Spaces.
-5. **Milestone 10: Local Edge Dashboard on Raspberry Pi:** Implement lightweight web preview UI on the Pi (`http://<pi-ip>:8001/`) providing low-latency camera alignment stream (`/preview`), real-time optical diagnostics, and immediate locally scored result display.
-6. **Milestone 11: Online Teacher Web Dashboard (Vercel):** Build and deploy React + Vite + Tailwind + `shadcn/ui` application on Vercel featuring class performance analytics (distributions, difficulty indices, concept mastery), an exam/answer-key manager, live submission viewer, and sensor calibration hub.
-7. **Milestone 12: End-to-End Hybrid System Verification:** Validate complete scan-to-grade workflow ensuring $\le 1.0\text{s}$ for local OMR, $\le 5.0\text{s}$ for cloud essay grading, and $\ge 85\%$ overall grading accuracy across held-out real camera test sheets. Measure cold/warm scans separately and resolve the current 1.21 s cold-start local timing miss.
+3. **Milestone 7.5: Students, Rosters & Progress Foundation:** Implement the [agreed student specification](16-students-and-progress.md): safe schema-v2 migration, canonical identities, multiple teaching groups/subjects, CSV previewed updates, assignments, QR sheets/manual fallback, retained unassigned work, correction history and progress calculations. Verify API/print workflows before building cloud sync or dashboards.
+4. **Milestone 8: Cloud Persistence & Bidirectional Sync (Supabase):** Provision matching student/assignment/grading-history tables and public `exam-scans` bucket; synchronize roster metadata in both directions and upload submissions/images. Preserve stable IDs, handle retries idempotently, pull progress metadata, and require teacher resolution for edit conflicts. No login/RLS barriers.
+5. **Milestone 9: Heavy AI Microservice (Google Colab Training & Hugging Face Spaces Serving):** Train TrOCR and DeBERTa-v3 on Colab, export ONNX models and deploy the FastAPI service. Respect active question scopes, final/pending states, logical exam versions and correction history when scoring or regrading.
+6. **Milestone 10: Local Edge Dashboard on Raspberry Pi:** Deliver camera alignment, diagnostics and local results plus full core roster/CSV import, group/assignment management, student QR printing/manual selection, unassigned review, teacher corrections, individual progress and CSV/PDF reports. Bundle assets for offline use; show metadata freshness, missing/pending states and sync conflicts.
+7. **Milestone 11: Online Teacher Web Dashboard (Vercel):** Deliver matching roster/import/assignment/review/progress tools using React + Vite + Tailwind + `shadcn/ui`, alongside classroom analytics, exam/rubric management and the calibration hub. Verify parity with local points-weighted/latest-final/missing-zero calculations and grading history.
+8. **Milestone 12: End-to-End Hybrid System Verification:** Validate complete scan-to-grade workflow ensuring $\le 1.0\text{s}$ for local OMR, $\le 5.0\text{s}$ for cloud essay grading, and $\ge 85\%$ overall grading accuracy across held-out real camera test sheets. Verify roster migration, identity/review, offline/cloud progress parity and teacher corrections. Measure cold/warm scans separately and resolve the current 1.21 s cold-start local timing miss.
 
 Retain the targets of at least 85% overall grading accuracy and at most five seconds
 from scan trigger to rendered result (sub-second $\le 1.0\text{s}$ for local OMR). They remain unverified until integration.

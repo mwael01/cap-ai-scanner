@@ -42,6 +42,12 @@ saves, repeated-run processing p95 was **751 ms** and peak memory **118 MiB**.
 The first cold scan after reboot took **1.21 s**, exceeding the local one-second
 target; cold-start performance remains an integration item.
 
+The agreed next foundation is **Milestone 7.5: student rosters and progress**,
+before cloud synchronization. Its specification covers names/school IDs/optional
+emails, CSV imports, multiple classes and subjects, student QR sheets, teacher
+review, and individual progress in both dashboards. This is a documented target;
+the roster, schema-v2 migration, and dashboard features are not implemented yet.
+
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
 - [Camera capture and preview](docs/09-pi-camera-capture.md)
@@ -51,6 +57,7 @@ target; cold-start performance remains an integration item.
 - [Reliability and recovery evidence](docs/13-edge-reliability.md)
 - [Printable template and local OMR](docs/14-local-omr.md)
 - [Offline SQLite persistence and history](docs/15-local-persistence.md)
+- [Agreed student, roster, and progress specification](docs/16-students-and-progress.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
@@ -65,7 +72,7 @@ Operating completely without a local runtime host laptop, the system pairs a por
 3. **Cloud Synchronization:** When internet connectivity is enabled, the Pi automatically syncs local submissions, grades, and raw/annotated images to **Supabase** (Postgres DB + `exam-scans` public bucket with zero login / open RLS).
 4. **Cloud Heavy AI (Hugging Face Spaces):** Only for exams requiring handwritten English OCR or multi-line essay grading, the Pi dispatches crops to a containerized FastAPI service running fine-tuned **TrOCR** and **DeBERTa-v3 / SBERT** + **RapidFuzz**.
 5. **Model Training:** **Google Colab** (T4 GPU notebooks in `notebooks/`) trains and fine-tunes custom neural models and exports accelerated ONNX Runtime checkpoints.
-6. **Teacher Dashboard:** An **Online Web Dashboard hosted on Vercel** (React + Tailwind + `shadcn/ui`) connects to Supabase to empower educators with classroom analytics (score distributions, question difficulty indices, rubric concept mastery) and an exam/answer-key manager.
+6. **Teacher Dashboards:** The planned **Vercel dashboard** provides classroom analytics, roster management, CSV import, individual progress and exam/answer-key management. The **local Pi dashboard** provides the same core student tools offline using locally available data. Summaries use latest final attempts and points weighting, with missing zeros after deadline/closure; see the [student specification](docs/16-students-and-progress.md).
 
 ---
 

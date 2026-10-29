@@ -1,5 +1,11 @@
 # Milestone 7: Local SQLite Persistence and Offline History
 
+> Implemented schema-v1 contract and verification record. [The student extension](16-students-and-progress.md)
+> specifies a future schema-v2 migration in Milestone 7.5: canonical roster IDs,
+> memberships/assignments, QR/manual linking, grading history and progress. The
+> extension is not implemented by the documentation update; current IDs remain
+> optional free text and the existing database/image records are unchanged.
+
 The Pi now saves successful objective grades, their exact exam/answer-key snapshots,
 manual student identifiers, per-question results, and raw/warped/annotated/cropped
 JPEGs in **`edge/data/scanner_local.db`**. Grading and history access need no runtime
