@@ -1,6 +1,7 @@
 """Exercise the HTTP/demo contract using real fixtures, without camera hardware."""
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -23,6 +24,12 @@ from edge_node.quality import assess_quality
 
 class DemoApiTests(unittest.TestCase):
     def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(
+            patch.dict(
+                os.environ, {"LOCAL_DB_PATH": str(Path(directory) / "scanner_local.db")}
+            )
+        )
         self.settings = Settings(
             _env_file=None, mock_camera=True, indicator_mode="mock"
         )

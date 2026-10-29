@@ -10,7 +10,7 @@ from threading import Lock
 from time import perf_counter
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import ValidationError
@@ -28,11 +28,13 @@ from edge_node.grading import AlignmentError, grade_sheet, read_calibration
 from edge_node.indicators import Indicators
 from edge_node.layout import (
     TEMPLATE_IDS,
+    CreateExamRequest,
     GradeRequest,
     LayoutError,
     load_template,
     resolve_key,
 )
+from edge_node.local_store import LocalStore, StorageError, UnknownExamError
 from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
 
@@ -80,16 +82,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             app.state.indicators.close()
 
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.7.0", lifespan=lifespan)
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.8.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})
     )
     app.state.capture_lock = Lock()
     app.state.last_capture = None
-    app.state.latest_grade = None  # One bounded in-memory report + JPEG set.
+    app.state.store = LocalStore(settings.local_db_path, settings.local_min_free_mb)
     app.state.runtime = RuntimeStats()
     provider_lock = Lock()
+
+    @app.exception_handler(StorageError)
+    async def storage_error_handler(
+        request: Request, exc: StorageError
+    ) -> JSONResponse:
+        logger.warning("Local storage unavailable: {}", exc)
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=503,
+            headers={"Cache-Control": "no-store", "Retry-After": "1"},
+        )
+
     try:
         camera = create_camera(settings)
     except CameraError as exc:
@@ -131,8 +145,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif provider is None:
             available = False
         indicators = app.state.indicators.snapshot()
-        online = error is None and (
-            settings.indicator_mode != "gpio" or indicators["available"]
+        storage = app.state.store.status()
+        online = (
+            error is None
+            and storage["available"]
+            and (settings.indicator_mode != "gpio" or indicators["available"])
         )
         return JSONResponse(
             {
@@ -154,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "last_capture": app.state.last_capture,
                 "indicators": indicators,
                 "runtime": app.state.runtime.snapshot(),
+                "storage": storage,
                 **system_telemetry(),
             },
             status_code=200 if online else 503,
@@ -190,9 +208,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             started = perf_counter()
             if grading_request is not None:
-                template = load_template(grading_request.template_id)
-                answer_key = resolve_key(template, grading_request.answer_key)
+                template, answer_key, exam = app.state.store.resolve_exam(
+                    grading_request
+                )
                 calibration = read_calibration(settings.lens_calibration_path)
+                app.state.store.require_capacity()
             if not preview:
                 app.state.indicators.show("checking", capture_id)
             image = get_camera().capture(preview=preview, sample=sample)
@@ -264,29 +284,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     graded = grade_sheet(
                         image.jpeg, template, answer_key, inspection, calibration
                     )
-                    app.state.indicators.show("accepted", capture_id)
-                    report.update(
-                        {
-                            "grading": graded.report,
-                            "total_ms": round((perf_counter() - started) * 1000, 2),
-                            "indicators": app.state.indicators.snapshot(),
-                            "images": {
-                                name: f"/grade/{capture_id}/images/{name}"
-                                for name in graded.images
-                            },
-                        }
+                    report = {
+                        **report,
+                        "grading": graded.report,
+                        "processing_ms": round((perf_counter() - started) * 1000, 2),
+                        "exam_id": exam["id"],
+                        "student_id": grading_request.student_id,
+                        "storage": {"saved": True, "sync_status": "pending"},
+                        "images": {
+                            name: f"/grade/{capture_id}/images/{name}"
+                            for name in graded.images
+                        },
+                    }
+                    # Archive durable results, not transient GPIO state or a
+                    # fictitious duration measured before the commit completes.
+                    report.pop("indicators")
+                    report.pop("total_ms")
+                    persistence_started = perf_counter()
+                    app.state.store.save(report, graded.images, exam)
+                    persistence_ms = round(
+                        (perf_counter() - persistence_started) * 1000, 2
                     )
+                    app.state.indicators.show("accepted", capture_id)
+                    report = {
+                        **report,
+                        "total_ms": round((perf_counter() - started) * 1000, 2),
+                        "persistence_ms": persistence_ms,
+                        "indicators": app.state.indicators.snapshot(),
+                    }
                     app.state.last_capture = report
-                    app.state.latest_grade = (report, graded.images)
                     headers["X-Edge-Total-Ms"] = str(report["total_ms"])
+                    headers["X-Edge-Persistence-Ms"] = str(persistence_ms)
                     logger.bind(
                         capture_id=capture_id,
                         total_ms=report["total_ms"],
                         warp_ms=graded.report["warp_ms"],
                         grading_ms=graded.report["grading_ms"],
+                        persistence_ms=persistence_ms,
                         objective_score=graded.report["objective_score"],
                     ).info("Local objective grading completed")
                     return JSONResponse(report, headers=headers)
+        except StorageError as exc:
+            outcome = "storage_error"
+            error_detail = str(exc)
+            app.state.indicators.show("error", capture_id)
+            logger.warning("Scan could not be saved: {}", exc)
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc),
+                headers={"Cache-Control": "no-store", "Retry-After": "1"},
+            ) from exc
+        except UnknownExamError as exc:
+            outcome = "client_error"
+            error_detail = str(exc)
+            app.state.indicators.show("error", capture_id)
+            raise HTTPException(
+                status_code=404, detail="Saved exam does not exist."
+            ) from exc
         except (LayoutError, ValidationError) as exc:
             outcome = "client_error"
             error_detail = str(exc)
@@ -380,26 +434,73 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/grade/latest")
     def latest_grade() -> JSONResponse:
-        latest = app.state.latest_grade
+        latest = app.state.store.get_submission()
         if latest is None:
             raise HTTPException(status_code=404, detail="No locally graded scan yet.")
-        return JSONResponse(latest[0], headers={"Cache-Control": "no-store"})
+        return JSONResponse(latest, headers={"Cache-Control": "no-store"})
 
     @app.get("/grade/{capture_id}/images/{name}")
     def grading_image(capture_id: str, name: str) -> Response:
-        latest = app.state.latest_grade
-        if (
-            latest is None
-            or latest[0]["capture_id"] != capture_id
-            or name not in latest[1]
-        ):
+        data = app.state.store.image(capture_id, name)
+        if data is None:
             raise HTTPException(
-                status_code=404, detail="Grading image is no longer available."
+                status_code=404, detail="Stored grading image does not exist."
             )
         return Response(
-            latest[1][name],
+            data,
             media_type="image/jpeg",
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.get("/submissions/local")
+    def submissions(
+        limit: int = Query(default=20, ge=1, le=100),
+        before: int | None = Query(default=None, gt=0),
+        exam_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{32}$"),
+    ) -> JSONResponse:
+        return JSONResponse(
+            app.state.store.list_submissions(limit, before, exam_id),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/submissions/local/{submission_id}")
+    def submission(submission_id: str) -> JSONResponse:
+        report = app.state.store.get_submission(submission_id)
+        if report is None:
+            raise HTTPException(
+                status_code=404, detail="Stored submission does not exist."
+            )
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
+
+    @app.get("/exams/local")
+    def exams(
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=100000),
+    ) -> JSONResponse:
+        return JSONResponse(
+            app.state.store.list_exams(limit, offset),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/exams/local", status_code=201)
+    def create_exam(request: CreateExamRequest) -> JSONResponse:
+        try:
+            template = load_template(request.template_id)
+            key = resolve_key(template, request.answer_key)
+            exam = app.state.store.create_exam(template, key, request.title)
+        except LayoutError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except CameraError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return JSONResponse(
+            exam, status_code=201, headers={"Cache-Control": "no-store"}
+        )
+
+    @app.get("/exams/local/{exam_id}")
+    def saved_exam(exam_id: str) -> JSONResponse:
+        exam = app.state.store.get_exam(exam_id)
+        if exam is None:
+            raise HTTPException(status_code=404, detail="Saved exam does not exist.")
+        return JSONResponse(exam, headers={"Cache-Control": "no-store"})
 
     return app

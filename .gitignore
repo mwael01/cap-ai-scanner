@@ -11,6 +11,10 @@ env/
 # Database & runtime uploads
 *.db
 *.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
 backend/data/uploads/
 backend/data/outputs/
 

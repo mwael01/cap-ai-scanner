@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     camera_timeout_s: float = Field(default=10.0, gt=0, le=60)
     jpeg_quality: int = Field(default=95, ge=1, le=100)
     capture_dir: Path = EDGE_ROOT / "data" / "captures"
+    local_db_path: Path = EDGE_ROOT / "data" / "scanner_local.db"
+    local_min_free_mb: int = Field(default=128, ge=0, le=4096)
     mock_image_dir: Path = EDGE_ROOT / "demo_images"
     mock_sample: str = "demo-perfect"
     lens_calibration_path: Path | None = None
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
             raise ValueError("The two LEDs and buzzer must use distinct GPIO pins")
         return self
 
-    @field_validator("capture_dir", "mock_image_dir")
+    @field_validator("capture_dir", "mock_image_dir", "local_db_path")
     @classmethod
     def resolve_capture_dir(cls, value: Path) -> Path:
         """Resolve configured relative paths from edge/, even outside that folder."""

@@ -67,6 +67,7 @@ def verify(url: str, captures: int, output: Path) -> dict:
             "score": grading["objective_score"],
             "request_ms": round(elapsed, 2),
             "total_ms": report["total_ms"],
+            "persistence_ms": report["persistence_ms"],
             "quality_ms": report["quality_ms"],
             **{key: grading[key] for key in ("warp_ms", "grading_ms", "annotation_ms")},
         }
@@ -117,6 +118,7 @@ def verify(url: str, captures: int, output: Path) -> dict:
             ]
         ),
         "omr_p95_ms": percentile([r["grading_ms"] for r in records]),
+        "persistence_p95_ms": percentile([r["persistence_ms"] for r in records]),
         "peak_rss_mb": final["runtime"]["process"]["peak_rss_mb"],
         "rss_growth_mb": round(
             statistics.median(rss[-5:]) - statistics.median(rss[:5]), 2

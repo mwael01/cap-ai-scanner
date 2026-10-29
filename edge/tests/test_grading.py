@@ -184,12 +184,14 @@ class GradingTests(unittest.TestCase):
 
 class GradingApiTests(unittest.TestCase):
     def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
         self.app = create_app(
             Settings(
                 _env_file=None,
                 mock_camera=True,
                 indicator_mode="mock",
                 buzzer_enabled=False,
+                local_db_path=Path(directory) / "scanner_local.db",
             )
         )
         self.client = self.enterContext(TestClient(self.app))
@@ -200,7 +202,7 @@ class GradingApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.camera_process.assert_not_called()
 
-    def test_grade_and_artifacts_are_bounded_to_latest_success(self) -> None:
+    def test_grade_and_artifacts_are_persisted_after_newer_success(self) -> None:
         self.assertEqual(self.client.get("/grade/latest").status_code, 404)
         first = self.client.post("/grade", json={"template_id": "demo-v1"})
         self.assertEqual(first.status_code, 200, first.text)
@@ -224,14 +226,18 @@ class GradingApiTests(unittest.TestCase):
                     response.content,
                     (EDGE_ROOT / "demo_images/demo-perfect.jpg").read_bytes(),
                 )
-        self.assertEqual(self.client.get("/grade/latest").json(), report)
+        archived = self.client.get("/grade/latest").json()
+        self.assertEqual(archived["grading"], report["grading"])
+        self.assertEqual(archived["capture_id"], report["capture_id"])
+        self.assertNotIn("indicators", archived)
+        self.assertNotIn("total_ms", archived)
         self.assertEqual(self.client.get("/health").json()["last_capture"], report)
         second = self.client.post(
             "/grade?sample=demo-partial", json={"template_id": "demo-v1"}
         )
         self.assertEqual(second.json()["grading"]["objective_score"], 4)
         self.assertEqual(
-            self.client.get(report["images"]["annotated"]).status_code, 404
+            self.client.get(report["images"]["annotated"]).status_code, 200
         )
         self.assertNotEqual(
             first.headers["x-capture-id"], second.headers["x-capture-id"]

@@ -9,7 +9,13 @@ from typing import Literal
 from uuid import uuid4
 
 Outcome = Literal[
-    "accepted", "rejected", "preview", "capture_error", "client_error", "internal_error"
+    "accepted",
+    "rejected",
+    "preview",
+    "capture_error",
+    "client_error",
+    "internal_error",
+    "storage_error",
 ]
 
 
@@ -49,6 +55,7 @@ class RuntimeStats:
                 "capture_error",
                 "client_error",
                 "internal_error",
+                "storage_error",
                 "busy",
             ),
             0,

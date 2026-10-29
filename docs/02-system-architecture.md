@@ -1,6 +1,6 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
-> Edge capture, quality checks, indicators, and local CV/OMR (`POST /grade`) are implemented. Grading keeps the latest report and images in memory. Local SQLite persistence, cloud sync, heavy AI, and dashboards remain later milestones. See [the local OMR guide](14-local-omr.md) for the current contract and measured limits; physical-camera calibration remains deferred.
+> Edge capture, quality checks, indicators, local CV/OMR, and SQLite persistence are implemented. Successful grades, exam/key snapshots, student IDs, and JPEGs survive restarts and reboot. See [local OMR](14-local-omr.md) and [offline persistence](15-local-persistence.md) for current contracts and measured limits. Cloud sync, heavy AI, and dashboards remain later milestones; physical-camera calibration remains deferred.
 
 ---
 
@@ -14,7 +14,7 @@ sequenceDiagram
     actor Teacher as Teacher / Evaluator
     participant LocalUI as Local Edge Dashboard (Pi :8001)
     participant Edge as Raspberry Pi Edge Node
-    participant LocalDB as Local SQLite / JSON (Pi Disk)
+    participant LocalDB as Local SQLite (Pi Disk)
     participant SupaStorage as Supabase Storage ('exam-scans')
     participant AIService as Hugging Face Spaces (Heavy AI)
     participant SupaDB as Supabase Database (PostgreSQL)
@@ -25,8 +25,10 @@ sequenceDiagram
     Teacher->>LocalUI: Clicks "Scan & Grade" (or presses hardware button)
     LocalUI->>Edge: POST /grade (template_id, answer_key)
     Note over Edge: 1. Captures full 2592x1944 still<br/>2. Measures Laplacian focus & 3x3 lighting<br/>3. Detects ArUco corners 0, 1, 2, 3
-    Note over Edge: 4. Optional measured undistortion & Homography Warp<br/>5. Slice Question ROIs<br/>6. Local OMR Bubble Scoring<br/>7. Draw Visual Annotations<br/>8. Brief Green Success Pulse (BCM24)
-    Edge->>LocalDB: Store Submission, Scores & Overlay (< 850ms Total)
+    Note over Edge: 4. Optional measured undistortion & Homography Warp<br/>5. Slice Question ROIs<br/>6. Local OMR Bubble Scoring<br/>7. Draw Visual Annotations
+    Edge->>LocalDB: Atomically save exam, submission, scores & JPEGs
+    LocalDB-->>Edge: Commit succeeds
+    Note over Edge: Brief 250 ms green pulse (BCM24)
     LocalDB-->>LocalUI: Display Local Scored Result & Overlays (< 1.0s)
 
     opt If Exam Contains Handwritten Short-Answer or Essay Questions
@@ -58,8 +60,8 @@ sequenceDiagram
 - **Local AI / Edge OMR Engine:**
   - Evaluates MCQ and True/False questions in $< 200\text{ ms}$ via adaptive thresholding, contour extraction, and fill-ratio density checking.
 - **Local Persistence Layer (Offline Storage):**
-  - Stores all exams, submissions, scores, and annotated JPEGs in a **local SQLite database (`edge/data/scanner_local.db`) or structured JSON files** on the Pi's MicroSD card.
-  - Guarantees complete offline functionality during exhibition presentations or in classrooms without Wi-Fi.
+  - Stores exam/key snapshots, submissions, per-question results and JPEG BLOBs atomically in **`edge/data/scanner_local.db`**, using WAL and FULL synchronization.
+  - Provides paginated local history, persistent image URLs, manual student IDs, disk-reserve checks and pending-sync metadata without internet. Heavy AI and graphical dashboards remain separate milestones.
 - **Cloud Sync Agent:**
   - Background worker that detects internet connectivity and synchronizes pending local submissions and images to Supabase Storage and PostgreSQL.
 - **Local Edge Dashboard:**
@@ -131,14 +133,17 @@ When an exam includes handwritten short-answer or multi-line essay questions:
 | `POST` | `/capture` | Implemented: quality-gated original JPEG; no grading or SQLite write. |
 | `POST` | `/quality` | Runs full-frame quality checks without transferring image bytes; returns JSON metrics. |
 | `GET` | `/templates` | Implemented: versioned A4 and legacy demo layouts. |
-| `POST` | `/grade` | Implemented: fresh capture, quality, local CV/OMR, JSON scores and image URLs; latest result in memory. |
-| `GET` | `/grade/latest` | Implemented: most recent successful local grading report. |
-| `GET` | `/grade/{capture_id}/images/{name}` | Implemented: latest raw/warped/annotated/cropped JPEG; older IDs return 404. |
-| `GET` | `/submissions/local` | Lists locally stored submissions from `scanner_local.db`. |
+| `POST` | `/grade` | Implemented: fresh capture, quality, local CV/OMR, atomic SQLite save, then success feedback. |
+| `GET` | `/grade/latest` | Implemented: most recent durable local grading report, including after reboot. |
+| `GET` | `/grade/{capture_id}/images/{name}` | Implemented: persisted raw/warped/annotated/cropped JPEG for any saved scan. |
+| `GET` | `/submissions/local` | Implemented: paginated SQLite history with optional exam filter. |
+| `GET` | `/submissions/local/{id}` | Implemented: stored result and stage timings. |
+| `GET/POST` | `/exams/local` | Implemented: list/save immutable exams with layout and answer-key snapshots. |
+| `GET` | `/exams/local/{id}` | Implemented: saved exam details. |
 | `POST` | `/sync` | Triggers background synchronization of unsynced local records to Supabase. |
 
-`/`, `/submissions/local`, and `/sync` above are planned interfaces. They are not
-implemented in Milestone 6. `/preview` returns a single JPEG per request, not an
+`/` and `/sync` above are planned interfaces. They are not
+implemented in Milestone 7. `/preview` returns a single JPEG per request, not an
 MJPEG stream. Latency tables and the persistence/cloud parts of the sequence are
 design targets; implemented measurements are in [the OMR guide](14-local-omr.md).
 
@@ -155,40 +160,20 @@ design targets; implemented measurements are in [the OMR guide](14-local-omr.md)
 ## 5. Local & Cloud Database Schemas
 
 ### 5.1 Local SQLite Schema on Raspberry Pi (`scanner_local.db`)
-```sql
-CREATE TABLE IF NOT EXISTS local_exams (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    template_config JSON NOT NULL,
-    total_points REAL NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
 
-CREATE TABLE IF NOT EXISTS local_submissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    exam_id INTEGER NOT NULL,
-    student_id_ocr TEXT,
-    raw_image_path TEXT NOT NULL,
-    warped_image_path TEXT NOT NULL,
-    annotated_image_path TEXT NOT NULL,
-    total_score REAL NOT NULL,
-    max_score REAL NOT NULL,
-    percentage REAL NOT NULL,
-    synced_to_cloud INTEGER DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+The implemented schema is versioned in `edge/edge_node/local_store.py`:
 
-CREATE TABLE IF NOT EXISTS local_question_results (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    submission_id INTEGER NOT NULL,
-    question_code TEXT NOT NULL,
-    predicted_answer TEXT NOT NULL,
-    awarded_points REAL NOT NULL,
-    max_points REAL NOT NULL,
-    status TEXT NOT NULL,
-    FOREIGN KEY(submission_id) REFERENCES local_submissions(id)
-);
-```
+- `local_exams`: immutable title, template/layout JSON, answer-key JSON and creation time.
+- `local_submissions`: monotonic sequence, stable capture ID, exam/student references,
+  camera provenance, objective score, review flag, pending-sync state and result JSON.
+- `local_question_results`: per-question status/points and full measured answer details.
+- `local_images`: named JPEG BLOBs with SHA-256, linked to the submission.
+
+Foreign keys, WAL and FULL synchronization support atomic publication of complete
+results and images. The [persistence guide](15-local-persistence.md) documents
+pagination, timing fields, backup, recovery and verification. Earlier filesystem-path
+schema sketches have been replaced by this implementation. Cloud tables remain a
+separate Milestone 8 design.
 
 ### 5.2 Supabase Cloud Schema (PostgreSQL — Public / No RLS)
 - Symmetrical relational schema supporting cloud aggregation, JSONB rubric definitions, Supabase Storage URLs, and class analytics queries across multiple student submissions.

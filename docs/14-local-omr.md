@@ -1,5 +1,10 @@
 # Milestone 6: Printable Template and Local CV/OMR
 
+> This is the Milestone 6 behavior and verification record. [Milestone 7](15-local-persistence.md)
+> now persists all successful grades and images in SQLite. Historical image URLs
+> survive later scans and restarts; `/grade/latest` returns the durable archive.
+> Live commit timing/indicator fields are returned by `POST /grade` only.
+
 Milestone 6 adds a standalone, lightweight grading path on the Raspberry Pi.
 It needs no runtime laptop, internet, Supabase, or cloud model. The earlier
 `/capture`, `/quality`, and `/preview` contracts remain compatible.

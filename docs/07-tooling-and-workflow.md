@@ -23,6 +23,7 @@ make edge-capture-test  # On the Pi: ten consecutive full-resolution captures
 make edge-verify-quality EDGE_URL=http://192.168.0.144:8001
 make edge-verify-reliability EDGE_URL=http://192.168.0.144:8001 CAPTURES=150
 make edge-verify-grading EDGE_URL=http://192.168.0.144:8001 GRADING_CAPTURES=30
+make edge-verify-persistence EDGE_URL=http://192.168.0.144:8001
 make check
 make test
 ```
@@ -49,6 +50,10 @@ answer-key changes, and on-device timing checks. `make exam-template` explicitly
 selects the optional `print` group; ReportLab/Pillow are excluded from default
 Pi service installs and never imported by the runtime. Generated PDFs and
 synthetic 5MP fixtures live in ignored `templates/output/`.
+The [persistence guide](15-local-persistence.md) covers saved exams, local history,
+database backup, offline tests, and verifying the same records after a restart.
+Persistence verification creates labeled synthetic records and retains them for review.
+SQLite uses the Python standard library; no dependencies or lockfile changes are needed.
 
 On the Pi, use `make edge-check-pi` to additionally require `rpicam-still` on PATH.
 The checker does not open the camera, create captures, or start an HTTP service.
@@ -96,9 +101,8 @@ Do not install `uvicorn[standard]` or GUI OpenCV extras without a demonstrated n
 
 ## Planned tooling
 
-Local CV/OMR is implemented in Milestone 6. Persistence, cloud sync, heavy AI
-microservices, dashboards, and training notebooks follow:
-- **Local Persistence (Raspberry Pi):** Store scored submissions and images in `edge/data/scanner_local.db` via standard-library `sqlite3`; current grading retains only the latest result in memory.
+Local CV/OMR and SQLite persistence are implemented in Milestones 6–7. Cloud sync,
+heavy AI microservices, dashboards, and training notebooks follow:
 - **Cloud Persistence & Sync (Supabase):** Managed PostgreSQL schema and public Storage Bucket (`exam-scans`) with open RLS policies and public `anon` credentials (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), populated by the Pi's background sync client.
 - **Heavy AI Scoring Microservice (Hugging Face Spaces):** Containerized FastAPI service in `backend/` running ONNX Runtime / Optimum models (`TrOCR` handwriting OCR, `DeBERTa-v3` essay grading), managed with `uv` and tested with `pytest`.
 - **Model Training (Google Colab):** Jupyter notebooks in `notebooks/` leveraging free T4 GPUs for training, evaluation curves, and ONNX export.

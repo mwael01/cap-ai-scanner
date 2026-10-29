@@ -104,8 +104,35 @@ class Template(Schema):
 
 class GradeRequest(Schema):
     # Explicit selection; identical marker IDs cannot identify an exam/answer key.
-    template_id: Literal["a4-v1", "demo-v1"]
+    template_id: Literal["a4-v1", "demo-v1"] | None = None
     answer_key: dict[str, str] | None = None
+    exam_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    student_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def select_exam(self) -> "GradeRequest":
+        if (self.template_id is None) == (self.exam_id is None):
+            raise ValueError("Select exactly one of template_id or saved exam_id")
+        if self.exam_id is not None and self.answer_key is not None:
+            raise ValueError("Saved exams use their stored answer key")
+        if self.student_id is not None and not self.student_id.strip():
+            raise ValueError("Student ID cannot be blank")
+        if self.student_id is not None:
+            self.student_id = self.student_id.strip()
+        return self
+
+
+class CreateExamRequest(Schema):
+    title: str = Field(min_length=1, max_length=120)
+    template_id: Literal["a4-v1", "demo-v1"]
+    answer_key: dict[str, str]
+
+    @model_validator(mode="after")
+    def nonblank_title(self) -> "CreateExamRequest":
+        self.title = self.title.strip()
+        if not self.title:
+            raise ValueError("Exam title cannot be blank")
+        return self
 
 
 def load_template(template_id: str) -> Template:

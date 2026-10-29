@@ -30,11 +30,17 @@ checks, controlled restart/crash recovery, and automatic startup after reboot.
 Milestone 6 adds a printable A4 template, optional lens undistortion, local
 perspective warp, question crops, deterministic MCQ/true-false grading, and
 annotated JPEGs via `POST /grade`. The original capture API remains compatible.
-Grades currently retain only the latest result in memory; local SQLite storage
-is the next milestone. Handwriting/essay crops await cloud AI, and physical-camera
-accuracy remains unverified.
-Verification passed 76 tests on both machines and 30 Pi demo scans, with **486 ms
-p95** local processing and **119 MiB** peak service memory.
+Handwriting/essay crops await cloud AI, and physical-camera accuracy remains
+unverified. Milestone 6 verification passed 76 tests on both machines and 30 Pi
+demo scans, with **486 ms p95** local processing and **119 MiB** peak service memory.
+Milestone 7 adds local SQLite persistence: saved exams/answer keys, student IDs,
+per-question scores, and all scan JPEGs survive service restarts and reboot.
+History is paginated; green grading feedback follows a successful database commit.
+Processing works without internet, and records are marked pending for later cloud sync.
+Milestone 7 passed **93 tests** and restart/reboot persistence checks. With durable
+saves, repeated-run processing p95 was **751 ms** and peak memory **118 MiB**.
+The first cold scan after reboot took **1.21 s**, exceeding the local one-second
+target; cold-start performance remains an integration item.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
@@ -44,6 +50,7 @@ p95** local processing and **119 MiB** peak service memory.
 - [LED/buzzer wiring and acceptance feedback](docs/12-capture-indicators.md)
 - [Reliability and recovery evidence](docs/13-edge-reliability.md)
 - [Printable template and local OMR](docs/14-local-omr.md)
+- [Offline SQLite persistence and history](docs/15-local-persistence.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
