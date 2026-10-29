@@ -27,7 +27,7 @@ frontend/dist/
 !backend/app/cv/assets/*.npz
 
 # IDE / Environment
-.env
+# .env
 .vscode/
 .idea/
 

@@ -41,9 +41,15 @@ The performance and accuracy figures below are design targets, not measured resu
 
 ## 1. Project Overview
 
-`cap-ai-scanner` is an AI-driven edge-to-private-cloud optical scanning and automated assessment system designed to grade multi-format student exams and homework sheets in seconds and generate actionable student feedback.
+`cap-ai-scanner` is an AI-driven edge-first optical scanning and automated assessment system designed to grade multi-format student exams and homework sheets in seconds and generate actionable student feedback.
 
-Using a portable **Raspberry Pi (3B/3B+/Zero 2 W)** equipped with a **5MP Camera Module (OV5647)** mounted on an LED-illuminated overhead stand, the edge unit captures high-resolution images of custom ArUco-anchored exam templates, validates image sharpness and alignment at the edge, and transmits the payload wirelessly over Wi-Fi to a **Local Private Cloud Server** (Host Laptop). The server executes a multi-stage Computer Vision and Deep Learning pipeline—combining custom-trained/fine-tuned **YOLOv8** (bubble/grid detection), **TrOCR / CRNN** (handwriting recognition), and **DeBERTa-v3 / SBERT** (semantic short-answer & essay scoring with feedback generation)—and displays real-time visual overlays, grades, and rubric analytics on a **React + FastAPI Web Dashboard**.
+Operating completely without a local runtime host laptop, the system pairs a portable **Raspberry Pi (3B/3B+/Zero 2 W)** edge scanning rig with a **Hybrid Edge-Cloud Ecosystem**:
+1. **Edge-First Node (Raspberry Pi):** A 5MP OV5647 camera mounted on an overhead stand captures high-resolution $2592 \times 1944$ frames. The Pi runs **local lens undistortion, ArUco 4-corner homography warp, ROI slicing, visual annotation, and local OMR bubble grading** directly on-device using OpenCV in **$< 800\text{ ms}$**.
+2. **Offline-Only Mode & Local Storage:** The Pi functions 100% offline, storing exams, submissions, scores, and annotated overlays in a **local SQLite database (`scanner_local.db`) or structured JSON files**, rendering immediate feedback on the **Local Edge Dashboard** (`/preview` & local results).
+3. **Cloud Synchronization:** When internet connectivity is enabled, the Pi automatically syncs local submissions, grades, and raw/annotated images to **Supabase** (Postgres DB + `exam-scans` public bucket with zero login / open RLS).
+4. **Cloud Heavy AI (Hugging Face Spaces):** Only for exams requiring handwritten English OCR or multi-line essay grading, the Pi dispatches crops to a containerized FastAPI service running fine-tuned **TrOCR** and **DeBERTa-v3 / SBERT** + **RapidFuzz**.
+5. **Model Training:** **Google Colab** (T4 GPU notebooks in `notebooks/`) trains and fine-tunes custom neural models and exports accelerated ONNX Runtime checkpoints.
+6. **Teacher Dashboard:** An **Online Web Dashboard hosted on Vercel** (React + Tailwind + `shadcn/ui`) connects to Supabase to empower educators with classroom analytics (score distributions, question difficulty indices, rubric concept mastery) and an exam/answer-key manager.
 
 ---
 
@@ -51,12 +57,12 @@ Using a portable **Raspberry Pi (3B/3B+/Zero 2 W)** equipped with a **5MP Camera
 
 | Capstone Guide Requirement | How `cap-ai-scanner` Satisfies It |
 | :--- | :--- |
-| **No Arduino Allowed** | Powered by a **Raspberry Pi (3B/3B+/Zero 2 W)** single-board computer running Linux paired with a Local Private Cloud server. |
+| **No Arduino Allowed** | Powered by a **Raspberry Pi (3B/3B+/Zero 2 W)** single-board computer running Linux communicating with cloud services. |
 | **Sensing & Sensor Calibration** | **Optical/Spatial/Radiometric Calibration** of the 5MP OV5647 sensor: (1) Intrinsic checkerboard lens distortion calibration, (2) Laplacian variance sharpness vs. focal distance curve (30 cm macro adjustment), and (3) Gray-card RGB illumination uniformity calibration under the LED rig. |
-| **Wireless Data Transfer & IoT** | Wireless IEEE 802.11 (Wi-Fi) REST/WebSocket telemetry between the Raspberry Pi Edge Node and the Local Private Cloud Server (SQLite + FastAPI), ensuring 100% offline reliability on exhibition day. |
-| **AI Model Accuracy ($\ge 80\%$)** | Custom-trained/fine-tuned models targeting **$\ge 95\%$ accuracy** on OMR/True-False/Matching and **$\ge 85\%$ accuracy** on English Handwritten OCR & Essay Scoring, backed by datasets, confusion matrices, and rubric correlations. |
-| **Change in Output vs. Input** | Live web dashboard dynamically updates visual bounding boxes, extracted text, numerical scores, and personalized feedback as different exam sheets or lighting conditions are presented. |
-| **Portable & Testable Prototype** | Self-contained overhead camera rig + Raspberry Pi + Local Private Cloud laptop with deterministic test suites and exhibition demo scripts. |
+| **Wireless Data Transfer & IoT** | Direct edge-to-cloud synchronization from Raspberry Pi to Supabase Storage/PostgreSQL and Hugging Face Spaces AI API over Wi-Fi, with full offline-mode fallback. |
+| **AI Model Accuracy ($\ge 80\%$)** | Custom-trained/fine-tuned models targeting **$\ge 95\%$ accuracy** on OMR/True-False/Matching and **$\ge 85\%$ accuracy** on English Handwritten OCR & Essay Scoring, backed by Google Colab training datasets, confusion matrices, and rubric correlations. |
+| **Change in Output vs. Input** | Online teacher dashboard dynamically updates visual bounding boxes, extracted text, numerical scores, and personalized feedback as different exam sheets, lighting conditions, or teacher rubrics are presented. |
+| **Portable & Testable Prototype** | Self-contained overhead camera rig + standalone Raspberry Pi with offline scoring capability + cloud dashboard with deterministic test suites. |
 
 ---
 
@@ -67,47 +73,63 @@ As mandated by the Capstone Design Requirements, the prototype is evaluated agai
 1. **System & AI Model Accuracy (Mandatory):**
    - **Target:** Overall grading accuracy **$\ge 85\%$** (specifically $\ge 98\%$ for OMR/True-False/Matching grids and $\ge 85\%$ character/word accuracy & rubric correlation for English handwritten short answers and essays), exceeding the mandatory $80\%$ threshold.
 2. **System Response Time (Mandatory):**
-   - **Target:** End-to-end scan-to-grade latency **$\le 5.0\text{ seconds}$** per exam sheet from trigger to full dashboard score & feedback rendering.
+   - **Target:** End-to-end scan-to-grade latency **$\le 5.0\text{ seconds}$** total (and **$\le 1.0\text{ second}$** for local edge OMR grading) from trigger to dashboard score rendering.
 3. **Optical Spatial Resolution & Sharpness (Application-Specific #1):**
    - **Target:** Effective spatial resolution **$\ge 150\text{ DPI}$** across an A4 field of view ($2592 \times 1944$ raw capture) with a calibrated Laplacian variance focus score **$\ge 120$** at the fixed $28\text{–}32\text{ cm}$ stand height.
 4. **Illumination Uniformity & Wireless Reliability (Application-Specific #2):**
-   - **Target:** Coefficient of variation in surface luminance across the A4 sheet **$< 10\%$** under the LED rig, and **$\ge 99\%$ wireless packet delivery ratio** between the Pi Edge Node and Local Private Cloud server.
+   - **Target:** Coefficient of variation in surface luminance across the A4 sheet **$< 10\%$** under the LED rig, and **$\ge 99\%$ wireless packet delivery ratio** between the Pi Edge Node and cloud endpoints.
 
 ---
 
 ## 4. High-Level System Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Edge["Raspberry Pi Edge Node (Pi 3B/Zero 2W)"]
+flowchart TD
+    subgraph Edge["Raspberry Pi Edge Node (Standalone Pi 3B / Zero 2 W)"]
         Cam["5MP OV5647 Camera\n(2592x1944 Still Mode)"]
         Pre["Edge Validator\n(Laplacian Blur + ArUco Check)"]
-        Agent["FastAPI Edge Agent\n(Wi-Fi REST / Stream)"]
-        Cam --> Pre --> Agent
+        LocalCV["Local OpenCV Engine\n(Homography Warp + ROI Slicing)"]
+        LocalOMR["Local AI / OMR Bubble Classifier\n(Sub-Second Scoring)"]
+        LocalAnnotator["OpenCV Visual Annotator\n(Overlay Bounding Boxes)"]
+        LocalDB[("Local SQLite / JSON\n'scanner_local.db'")]
+        LocalUI["Local Edge Dashboard (:8001)\n(Fast Live Preview & Local Result)"]
+        SyncAgent["Supabase Sync Client\n(Active when Online)"]
+
+        Cam --> Pre --> LocalCV --> LocalOMR --> LocalAnnotator --> LocalDB
+        LocalDB <--> LocalUI
+        LocalDB -. "Read unsynced scans" .-> SyncAgent
     end
 
-    subgraph Cloud["Local Private Cloud (Host Laptop / GPU)"]
-        API["FastAPI Backend Server"]
-        CV["OpenCV Engine\n(Homography Warp + ROI Slicer)"]
-        AI_OMR["Custom YOLOv8\n(OMR Bubbles / T-F / Matching)"]
-        AI_OCR["Fine-Tuned TrOCR / CRNN\n(English Handwriting OCR)"]
-        AI_AES["Fine-Tuned DeBERTa / SBERT\n(Essay Grading + Feedback)"]
-        DB[("SQLite Database\n(Exams, Keys, Grades)")]
-
-        API --> CV
-        CV --> AI_OMR
-        CV --> AI_OCR
-        AI_OCR --> AI_AES
-        AI_OMR --> DB
-        AI_AES --> DB
+    subgraph Supabase["Supabase Cloud Platform (Public / No RLS)"]
+        DB[("PostgreSQL Database\n(Synced Exams, Keys, Grades)")]
+        Bucket[("Storage Bucket 'exam-scans'\n(Raw, Warped, Crops, Overlays)")]
     end
 
-    subgraph UI["Exhibition Web Dashboard"]
-        React["React + Vite + Tailwind UI\n(Live Scan, Overlays, Analytics)"]
+    subgraph HF["Hugging Face Spaces (Heavy AI Microservice)"]
+        API["FastAPI Scoring Microservice"]
+        AI_OCR["Fine-Tuned TrOCR\n(English Handwriting OCR)"]
+        AI_AES["Fine-Tuned DeBERTa-v3 / SBERT\n(Semantic Rubric Grading & Feedback)"]
+        API --> AI_OCR --> AI_AES
     end
 
-    Agent -- "Wi-Fi (HTTP / Multipart)" --> API
-    API <--> React
+    subgraph Colab["Google Colab (Training & Evaluation)"]
+        Train["T4 GPU Notebooks\n(Dataset Curation, Fine-Tuning & ONNX Export)"]
+    end
+    Train -. "Deploy ONNX Models" .-> HF
+
+    subgraph UI["Vercel Hosted Frontend (Teacher Web App)"]
+        React["Online Teacher Dashboard\n(React + Tailwind + shadcn/ui)"]
+        Analytics["Student Performance Analytics\n(Difficulty Index, Rubric Radar, Roster)"]
+        ExamMgr["Exam & Rubric Manager\n(Upload Exam, Answer Keys, Live Re-grade)"]
+        React --> Analytics & ExamMgr
+    end
+
+    SyncAgent -- "1. Sync Scans, Scores & Images" --> Bucket & DB
+    Edge -. "2. If Essay/Handwriting: POST /score-heavy" .-> API
+    API -- "3. Return Essay Scores & Feedback" --> Edge
+    API -- "4. Sync Essay Grades" --> DB
+    React -- "5. Realtime Query & Display" --> DB & Bucket
+    React -- "6. Exam Keys & Dynamic Re-Grade" --> DB & API
 ```
 
 ---
@@ -116,14 +138,22 @@ flowchart LR
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + LED Stand | Image sensing, macro focus capture, edge quality check, Wi-Fi IoT transfer |
-| **Edge Software** | Python 3.11+, `uv`, `Picamera2` / `rpicam-still`, `opencv-python-headless`, FastAPI | Lightweight camera capture & wireless transmission agent |
-| **Private Cloud Backend** | Python 3.11+, `uv`, FastAPI, Uvicorn, **SQLModel** (SQLAlchemy + Pydantic v2), **Pydantic-Settings**, **Loguru**, SQLite | REST API, unified DB/schema models, structured telemetry logging, local persistence |
+| **Edge Hardware** | Raspberry Pi 3B/3B+/Zero 2 W + 5MP OV5647 Camera + LED Stand + BCM24/25 LEDs | Image sensing, macro focus capture, edge quality check, physical LED feedback, Wi-Fi IoT transfer |
+| **Edge Software** | Python 3.11+, `uv`, `Picamera2` / `rpicam-still`, `opencv-python-headless`, `numpy`, FastAPI | High-speed camera capture, local homography warp, local OMR scoring, local SQLite/JSON, preview UI & sync |
+| **Edge Persistence** | Standard Library `sqlite3` / JSON | Zero-dependency local persistence for 100% offline grading and demo resilience |
+| **Cloud Persistence** | **Supabase** (PostgreSQL + S3-Compatible Storage Bucket) | Zero-auth/open-RLS database for synced exams/submissions and public storage for raw & annotated scans |
+| **Heavy AI Host** | **Hugging Face Spaces** (Docker / FastAPI container) | 24/7 cloud container executing heavy neural inference (`TrOCR` handwriting OCR, `DeBERTa-v3` essay grading) |
+| **AI Training Engine** | **Google Colab** (T4 GPU Notebooks in `notebooks/`) | Training, fine-tuning, and ONNX Runtime Optimum export on EMNIST/IAM/ASAP-SAS datasets |
+| **Computer Vision** | OpenCV (`cv2.aruco`, `cv2.warpPerspective`), NumPy | Camera calibration, edge homography warp, ROI slicing, and fast visual bounding-box overlays |
+| **Custom AI Models** | OpenCV adaptive thresholding / contour classifier (Edge OMR), Transformers (`TrOCR-small`, `DeBERTa-v3`), Sentence-Transformers, **RapidFuzz** | Sub-second edge OMR ($\le 0.8\text{s}$), accelerated cloud OCR/essay inference, fuzzy rubric keyword matching |
+| **Frontend UI (Online)** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, **react-zoom-pan-pinch**, **Framer Motion**, **React-Dropzone**, Recharts, `@supabase/supabase-js` | Vercel-hosted teacher dashboard, interactive analytics, exam/rubric manager, zoomable overlays |
+| **Frontend UI (Local)** | Lightweight HTML5 / Tailwind / Vanilla JS on Raspberry Pi | Direct LAN high-speed camera preview (`/preview`), instant sensor diagnostics, and local score display |
+| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`Makefile`** (task runner), **`ruff`** (linter/formatter), **`pytest`** | Fast, reproducible multi-tier workspace management |
 | **Computer Vision** | OpenCV (`cv2.aruco`), **Supervision** (Roboflow), **Albumentations**, **ReportLab**, NumPy | Camera calibration, homography warp, ROI slicing, modern bounding-box overlays & PDF generation |
-| **Custom AI Models** | PyTorch, **ONNX Runtime**, **HuggingFace Optimum**, Ultralytics YOLOv8, Transformers (`TrOCR`, `DeBERTa-v3`), Sentence-Transformers, **RapidFuzz**, **JiWER**, Scikit-Learn | Accelerated OMR/OCR/Essay inference ($\le 5.0\text{s}$), fuzzy rubric keyword matching & $\ge 80\%$ accuracy proof |
-| **Training Platforms** | Google Colab / Kaggle Notebooks (T4 GPU) | Training and fine-tuning custom weights on EMNIST/IAM/ASAP datasets |
-| **Frontend UI** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, **React-Konva**, **react-zoom-pan-pinch**, **Framer Motion**, **React-Dropzone**, Recharts, TanStack Query | Interactive grading dashboard, zoomable SVG/Canvas bounding boxes, drag-and-drop upload & calibration charts |
-| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`just` / `Makefile`** (task runner), **`ruff`** (linter/formatter), **`pytest`** | Fast, reproducible multi-tier workspace management |
+| **Custom AI Models** | PyTorch, **ONNX Runtime**, **HuggingFace Optimum**, Ultralytics YOLOv8, Transformers (`TrOCR`, `DeBERTa-v3`), Sentence-Transformers, **RapidFuzz**, **JiWER** | Accelerated OMR/OCR/Essay inference ($\le 5.0\text{s}$), fuzzy rubric keyword matching & $\ge 80\%$ accuracy proof |
+| **Frontend UI (Online)** | React 18, TypeScript, Vite, Tailwind CSS, **shadcn/ui**, **react-zoom-pan-pinch**, **Framer Motion**, **React-Dropzone**, Recharts, `@supabase/supabase-js` | Vercel-hosted teacher dashboard, interactive analytics, exam/rubric manager, zoomable overlays |
+| **Frontend UI (Local)** | Lightweight HTML5 / Tailwind / Vanilla JS on Raspberry Pi | Direct LAN high-speed camera preview (`/preview`) and optical pre-check diagnostics |
+| **Developer Tooling** | **`uv`** (Python pkg/env manager), **`Makefile`** (task runner), **`ruff`** (linter/formatter), **`pytest`** | Fast, reproducible multi-tier workspace management |
 
 ---
 
@@ -136,21 +166,21 @@ cap-ai-scanner/
 ├── Makefile                           # Implemented edge setup and verification commands
 ├── docs/
 │   ├── 01-scope-and-limits.md         # Capstone boundaries, non-goals, and exhibition focus
-│   ├── 02-system-architecture.md      # Edge-to-Private-Cloud API contracts, data flow & DB schema
+│   ├── 02-system-architecture.md      # Edge-to-Cloud architecture, Supabase schema & HF API
 │   ├── 03-hardware-and-calibration.md # 5MP camera calibration curves, macro focus & rig specs
-│   ├── 04-ai-and-cv-pipeline.md       # ArUco template, datasets, custom model training & >=80% metrics
-│   ├── 05-ui-and-ux-spec.md           # React + Tailwind + shadcn/ui dashboard screens & workflows
+│   ├── 04-ai-and-cv-pipeline.md       # ArUco template, datasets, Colab training & HF inference
+│   ├── 05-ui-and-ux-spec.md           # Dual Dashboard spec: Vercel Teacher UI & Pi Local Preview
 │   ├── 06-roadmap-and-stages.md       # Phased implementation & testing plan for exhibition day
-│   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned tooling
+│   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned cloud tooling
 │   ├── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
 │   ├── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
 │   ├── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
 │   ├── 11-edge-image-quality.md        # Quality metrics, rejection cases, and Pi measurements
 │   ├── 12-capture-indicators.md        # Real LED feedback, buzzer configuration, and wiring
 │   └── 13-edge-reliability.md          # Recovery, load/memory evidence, and stop-hook behavior
-├── edge/                              # Camera CLI, demo JPEGs, HTTP service, and boot unit
-├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
-├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard
-├── notebooks/                         # (Planned) Colab/Kaggle training & sensor calibration notebooks
+├── edge/                              # Camera CLI, demo JPEGs, HTTP service, indicators, boot unit
+├── backend/                           # (Planned) Hugging Face Spaces FastAPI AI scoring microservice
+├── frontend/                          # (Planned) Vercel-hosted React + Vite + Tailwind + shadcn/ui dashboard
+├── notebooks/                         # (Planned) Google Colab training & sensor calibration notebooks
 └── templates/                         # (Planned) Printable A4 ArUco exam sheet PDFs & coordinates JSON
 ```

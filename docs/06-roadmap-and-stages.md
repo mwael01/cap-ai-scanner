@@ -31,17 +31,16 @@ remains pending independently of Phase 5 software reliability.
 
 ## Later integration milestones
 
-1. Generate the standardized A4 template and verify alignment and ROI slicing.
-2. Build objective grading first, with a CPU-friendly local OpenCV baseline and
-   compact model evaluation; no cloud inference is required for objective exams.
-3. Add handwriting recognition and teacher-rubric scoring using prepared models.
-4. Integrate the laptop FastAPI backend and SQLite, sharing the pipeline between Pi
-   capture and direct image upload.
-5. Build the exhibition dashboard, calibration evidence, and grading analytics.
-6. Measure full end-to-end performance and accuracy on held-out, real camera samples.
+1. **Milestone 6: Standardized Template, Edge Homography Warp & Local OMR:** Generate the standardized A4 ArUco template and implement on-device lens undistortion, perspective warping, ROI slicing, and deterministic bubble grading on the Pi in $< 800\text{ ms}$.
+2. **Milestone 7: Local SQLite Persistence & Offline Mode:** Implement local `scanner_local.db` storage on the Pi to store scans, scores, and annotated overlays with zero internet dependency.
+3. **Milestone 8: Cloud Persistence & Sync Agent (Supabase):** Provision Supabase PostgreSQL schema and public Storage Bucket (`exam-scans`), and implement the Pi's background sync client to push local scans and scores to the cloud when online.
+4. **Milestone 9: Heavy AI Microservice (Google Colab Training & Hugging Face Spaces Serving):** Train TrOCR (handwriting OCR) and DeBERTa-v3 (essay grading) on Google Colab (T4 GPU), export ONNX models, and deploy the containerized FastAPI scoring microservice to Hugging Face Spaces.
+5. **Milestone 10: Local Edge Dashboard on Raspberry Pi:** Implement lightweight web preview UI on the Pi (`http://<pi-ip>:8001/`) providing low-latency camera alignment stream (`/preview`), real-time optical diagnostics, and immediate locally scored result display.
+6. **Milestone 11: Online Teacher Web Dashboard (Vercel):** Build and deploy React + Vite + Tailwind + `shadcn/ui` application on Vercel featuring class performance analytics (distributions, difficulty indices, concept mastery), an exam/answer-key manager, live submission viewer, and sensor calibration hub.
+7. **Milestone 12: End-to-End Hybrid System Verification:** Validate complete scan-to-grade workflow ensuring $\le 1.0\text{s}$ for local OMR, $\le 5.0\text{s}$ for cloud essay grading, and $\ge 85\%$ overall grading accuracy across held-out real camera test sheets.
 
 Retain the targets of at least 85% overall grading accuracy and at most five seconds
-from scan trigger to rendered result. They remain unverified until integration.
+from scan trigger to rendered result (sub-second $\le 1.0\text{s}$ for local OMR). They remain unverified until integration.
 Do not present synthetic samples, confidence values, or illustrative metrics as
 measured model accuracy. Final sensor calibration must use the assembled physical rig.
 

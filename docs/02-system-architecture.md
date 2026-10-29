@@ -1,182 +1,198 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
-> The edge `/health`, `/preview`, and `/capture` endpoints are implemented, including
-> explicit mock-camera mode and Phase 4 quality gating with `/quality`. The laptop backend, grading pipeline, and database
-> below remain target architecture. See [the edge service guide](10-edge-service-and-demo-mode.md)
-> and [the current phase roadmap](06-roadmap-and-stages.md) for runnable functionality.
-> The [quality guide](11-edge-image-quality.md) records provisional thresholds and
-> measured demo results; these do not establish physical camera calibration.
+> The edge `/health`, `/preview`, `/capture`, `/quality`, and indicator feedback subsystems are implemented and verified on the Raspberry Pi. The local CV/OMR pipeline, local SQLite persistence, Supabase synchronization, and cloud heavy AI below represent the target production architecture. See [the edge service guide](10-edge-service-and-demo-mode.md), [the image quality guide](11-edge-image-quality.md), and [the indicator guide](12-capture-indicators.md) for runnable edge functionality.
+
+---
 
 ## 1. Architectural Overview
 
-`cap-ai-scanner` uses a **2-Tier Hybrid Edge-to-Private-Cloud Architecture** engineered specifically for the hardware constraints of a **Raspberry Pi 3B / 3B+ / Zero 2 W ($\le 1\text{ GB}$ RAM)** and the **$\le 5.0\text{ second}$ response time** requirement of the Capstone Challenge.
+`cap-ai-scanner` uses an **Edge-First Hybrid Architecture** engineered specifically to deliver **instant sub-second local grading ($\le 1.0\text{s}$)** on objective exams, guarantee **100% offline demo resilience**, and seamlessly sync to cloud services without requiring a bulky local runtime laptop.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Judge as Teacher / Judge
-    participant UI as React Web Dashboard
-    participant Cloud as Local Private Cloud (FastAPI + AI)
-    participant Edge as Raspberry Pi Edge Node (5MP Cam)
-    participant DB as SQLite Database
+    actor Teacher as Teacher / Evaluator
+    participant LocalUI as Local Edge Dashboard (Pi :8001)
+    participant Edge as Raspberry Pi Edge Node
+    participant LocalDB as Local SQLite / JSON (Pi Disk)
+    participant SupaStorage as Supabase Storage ('exam-scans')
+    participant AIService as Hugging Face Spaces (Heavy AI)
+    participant SupaDB as Supabase Database (PostgreSQL)
+    participant OnlineUI as Online Teacher Dashboard (Vercel)
 
-    Judge->>UI: Places exam sheet on stand & clicks "Scan & Grade"
-    UI->>Cloud: POST /api/scan/trigger (exam_id)
-    Cloud->>Edge: POST http://<pi-ip>:8001/capture
-    Note over Edge: Captures 2592x1944 raw frame<br/>Computes Laplacian focus score<br/>Checks 4 ArUco markers
-    Edge-->>Cloud: Returns JPEG + Edge Telemetry (focus_score, markers_found, capture_ms)
-    Note over Cloud: 1. Undistort & ArUco Homography Warp (OpenCV)<br/>2. Illumination Normalization (CLAHE)<br/>3. Slice into Question ROIs
-    Note over Cloud: 4. Run YOLOv8 on OMR / T-F ROIs<br/>5. Run Fine-Tuned TrOCR on Handwritten ROIs<br/>6. Run Fine-Tuned DeBERTa/SBERT on Essay Text
-    Cloud->>DB: Save Submission, Question Scores, Feedback & Latency Metrics
-    Cloud-->>UI: Return Graded Submission JSON + Annotated Image URLs
-    UI-->>Judge: Render Bounding Boxes, Score Breakdown, Feedback & Latency (< 5.0s)
+    Teacher->>LocalUI: Inspects live camera stream (/preview) & aligns sheet
+    LocalUI->>Edge: GET /preview (640x480 low-latency JPEG)
+    Teacher->>LocalUI: Clicks "Scan & Grade" (or presses hardware button)
+    LocalUI->>Edge: POST /capture (run_quality=true)
+    Note over Edge: 1. Captures full 2592x1944 still<br/>2. Measures Laplacian focus & 3x3 lighting<br/>3. Detects ArUco corners 0, 1, 2, 3<br/>4. Pulses Green LED (BCM24)
+    Note over Edge: 5. Undistort & Homography Warp (OpenCV)<br/>6. Slice Question ROIs<br/>7. Local OMR Bubble Scoring (Pixel-Density)<br/>8. Draw Visual Annotations (OpenCV Bounding Boxes)
+    Edge->>LocalDB: Store Submission, Scores & Overlay (< 850ms Total)
+    LocalDB-->>LocalUI: Display Local Scored Result & Overlays (< 1.0s)
+
+    opt If Exam Contains Handwritten Short-Answer or Essay Questions
+        Edge->>AIService: POST /score-heavy (handwriting crops, exam_id)
+        Note over AIService: 1. TrOCR on Handwritten ROIs<br/>2. DeBERTa-v3 + RapidFuzz Rubric Scoring<br/>3. Generate Student Feedback
+        AIService-->>Edge: Return OCR Text, Essay Scores & Feedback
+        Edge->>LocalDB: Update Submission with Essay Scores & Feedback
+    end
+
+    opt When Online (Sync Enabled)
+        Edge->>SupaStorage: Upload raw.jpg, warped.jpg, & annotated.jpg
+        Edge->>SupaDB: Upsert Submission & Question Results
+        SupaDB-->>OnlineUI: Realtime Subscription pushes to Teacher Dashboard
+        OnlineUI-->>Teacher: Live updates class distribution & topic mastery (< 5.0s)
+    end
 ```
 
 ---
 
-## 2. Tier 1: Raspberry Pi Edge Node (`edge/`)
+## 2. Component Tier Breakdown
 
-### 2.1 Responsibilities
-1. **Sensor Control:** Interfaces with the **OV5647 5MP Camera Module** via CSI ribbon cable using `Picamera2` (or `rpicam-still` / `libcamera-still`) in full-resolution $2592 \times 1944$ still capture mode.
-2. **Edge Pre-Validation (Sensing & Measurement):**
-   - **Focus Measurement:** Decodes at 1296 × 972 grayscale and calculates Laplacian variance within the inset page polygon, excluding the tabletop and markers. If no valid page is found, reports central-frame sharpness with a fallback label and rejects the image.
-   - **Illumination Measurement:** Estimates paper brightness from nine background patches in a 3 × 3 grid. Reports mean brightness and coefficient of variation; this is a preview of lighting quality, with physical gray-card calibration deferred.
-   - **Fiducial Check:** Runs `cv2.aruco.ArucoDetector` (`DICT_4X4_50`) to verify whether corners `0, 1, 2, 3` are visible in the frame.
-3. **Wireless IoT Transmission:** Serves a lightweight FastAPI/Uvicorn HTTP micro-service over the local Wi-Fi network (port `8001`).
+### Tier 1: Raspberry Pi Edge Node (`edge/`)
+- **Hardware:** Raspberry Pi 3B / 3B+ / Zero 2 W + 5MP OV5647 Camera Module mounted on a 30 cm stand + BCM24/25 indicator LEDs.
+- **Edge-First CV Pipeline (OpenCV):**
+  - Camera lens undistortion using calibrated intrinsic parameters ($K, D$).
+  - 4-corner ArUco homography warp to normalized 200 DPI A4 canvas ($1654 \times 2339$).
+  - Deterministic ROI slicing for objective bubbles, short-answer boxes, and essay sections.
+  - Visual overlay annotation: draws color-coded bounding boxes (green = correct, red = incorrect, amber = partial) and score pills directly on the warped image using OpenCV.
+- **Local AI / Edge OMR Engine:**
+  - Evaluates MCQ and True/False questions in $< 200\text{ ms}$ via adaptive thresholding, contour extraction, and fill-ratio density checking.
+- **Local Persistence Layer (Offline Storage):**
+  - Stores all exams, submissions, scores, and annotated JPEGs in a **local SQLite database (`edge/data/scanner_local.db`) or structured JSON files** on the Pi's MicroSD card.
+  - Guarantees complete offline functionality during exhibition presentations or in classrooms without Wi-Fi.
+- **Cloud Sync Agent:**
+  - Background worker that detects internet connectivity and synchronizes pending local submissions and images to Supabase Storage and PostgreSQL.
+- **Local Edge Dashboard:**
+  - Served directly from `http://<pi-ip>:8001/` for fast camera alignment (`/preview`), instant sensor pre-checks, and immediate locally scored results.
 
-### 2.2 Edge API Endpoints (`http://<pi-ip>:8001`)
+### Tier 2: Cloud Persistence & Storage (Supabase BaaS)
+- **Zero-Friction Access:** Configured with **no user authentication** and **no Row-Level Security (RLS)**. The public `anon` key allows direct reading, writing, and real-time event subscriptions from both the edge node and web dashboard.
+- **PostgreSQL Database:** Hosts relational tables for synced `exams`, `questions`, `submissions`, `submission_answers`, and `calibration_logs`.
+- **Supabase Storage Bucket (`exam-scans`):** Public S3-compatible bucket organized into:
+  - `/raw/` — High-resolution 5MP captures.
+  - `/warped/` — Aligned 200 DPI A4 sheets ($1654 \times 2339$).
+  - `/crops/` — Individual cropped question answer boxes.
+  - `/annotated/` — Sheets overlaid with color-coded bounding boxes and confidence pills.
 
-#### `GET /health`
-Returns node status, camera availability, CPU temperature, RAM usage, and the latest
-completed full-image quality report (`last_capture`, initially null).
-```json
-{
-  "status": "online",
-  "device": "Raspberry Pi 3 Model B+",
-  "camera_mode": "mock",
-  "ram_used_mb": 218.4,
-  "cpu_temp_c": 48.2
-}
-```
+### Tier 3: Cloud Heavy AI Microservice (Hugging Face Spaces)
+- **Deployment:** Packaged as a Docker container running FastAPI on **Hugging Face Spaces**, providing a persistent, public HTTPS API endpoint (`https://<space-name>.hf.space/api`).
+- **Heavy Neural Inference:** Only called when an exam includes handwritten text or essays:
+  - **TrOCR-small** (`onnxruntime` / `optimum`) for English handwriting OCR.
+  - **DeBERTa-v3 / SBERT** + **RapidFuzz** for semantic rubric scoring and constructive student feedback generation.
+- **Offline Training Platform (Google Colab):** All deep learning models are trained and fine-tuned offline in Google Colab (using free T4 GPUs) and exported to ONNX format before deployment to Hugging Face Spaces.
 
-#### `GET /preview`
-Returns an unchecked $640 \times 480$ JPEG for visual alignment, including for rejected
-demo sheets. Does not run quality checks or overwrite `last_capture`.
-
-#### `POST /capture`
-Captures a full $2592 \times 1944$ JPEG (`quality=95`) and runs pre-checks. Returns
-the unchanged JPEG when accepted, or 422 JSON containing measurements, reasons,
-and guidance when rejected. Headers report capture ID, camera mode, capture/quality/
-total milliseconds, sharpness, marker IDs, and available lighting measurements.
-See the [implemented HTTP contract](10-edge-service-and-demo-mode.md) for names.
-
-#### `POST /quality`
-Acquires a fresh full-size image through the same provider and returns a JSON report
-without transferring the JPEG. HTTP 200 means measurement succeeded; inspect
-`quality.accepted` for image acceptance. Camera/decode failure and busy status are
-503. Processing is serialized with preview/capture to bound Pi memory usage.
+### Tier 4: Online Teacher Web Dashboard (Vercel)
+- **Deployment:** React 18 + Vite + Tailwind CSS + `shadcn/ui` hosted globally on **Vercel**.
+- **Teacher Workspace:**
+  - **Class Performance Analytics:** Score histograms, question difficulty indices (% correct), and rubric concept mastery radar charts.
+  - **Exam & Rubric Manager:** Upload exam templates, visually configure MCQ/TF keys, write essay rubrics, and dynamically re-grade submissions.
+  - **Live Submission Viewer:** Zoomable vector bounding box inspection, student feedback breakdown, and CSV/PDF export.
+  - **Sensor Calibration Hub:** Interactive charts verifying the 4 measurable capstone design requirements.
 
 ---
 
-## 3. Tier 2: Local Private Cloud Server (`backend/`)
+## 3. Processing Pipeline Stages & Latency Budgets
 
-The Host Laptop acts as the **Local Private Cloud**, running on `http://localhost:8000` (accessible to any device on the local Wi-Fi hotspot).
+### 3.1 Local Objective Exam Flow (Offline-First, Sub-Second)
+For exams containing Multiple Choice, True/False, and matching questions:
 
-### 3.1 Processing Pipeline Stages & Latency Budget ($\le 5000\text{ ms}$)
-
-| Stage | Module | Target Time | Description |
+| Stage | Execution Location | Target Time | Description |
 | :--- | :--- | :--- | :--- |
-| **1. Edge Capture & Wi-Fi Transfer** | `edge/camera.py` | $\le 800\text{ ms}$ | 5MP still capture + edge telemetry + Wi-Fi HTTP transfer. |
-| **2. Calibration & Homography Warp** | `backend/app/cv/warp.py` | $\le 150\text{ ms}$ | Apply lens undistortion matrix, detect 4 ArUco corners, warp to $1654 \times 2339$ (200 DPI A4), apply CLAHE lighting normalization, slice ROIs. |
-| **3. OMR & Grid Inference** | `backend/app/ml/omr.py` | $\le 250\text{ ms}$ | Batch inference via custom YOLOv8n (`onnxruntime`) / pixel-density verifier on MCQ and True/False ROIs. |
-| **4. Handwritten OCR Inference** | `backend/app/ml/ocr.py` | $\le 1800\text{ ms}$ | Batch inference via fine-tuned `TrOCR` accelerated with **`onnxruntime` / HuggingFace `optimum`** (or fp16 PyTorch) on short-answer boxes and segmented essay lines. |
-| **5. Semantic Grading & Feedback** | `backend/app/ml/grading.py` | $\le 600\text{ ms}$ | Fine-tuned `DeBERTa-v3` / `SBERT` (`optimum` ONNX) rubric similarity + **`rapidfuzz`** fuzzy keyword matcher ($\ge 85$ ratio) + constructive feedback generator. |
-| **6. Annotation & DB Save** | `backend/app/db/` | $\le 150\text{ ms}$ | Draw modern bounding boxes & confidence pills via **`supervision` (`sv.BoxAnnotator`)**, persist unified models via **`SQLModel`** to SQLite, log telemetry via **`loguru`**, return JSON. |
-| **Total End-to-End Latency** | **Full System** | **$\approx 3.75\text{ s}$ ($\le 5.0\text{ s}$)** | Meets and exceeds the mandatory Response Time requirement. |
+| **1. Edge Acquisition & Pre-Check** | Raspberry Pi | $\le 400\text{ ms}$ | 5MP capture, Laplacian focus check, ArUco corner check, LED pulse trigger. |
+| **2. Homography Warp & ROI Slicing** | Raspberry Pi (OpenCV) | $\le 180\text{ ms}$ | Lens undistortion, 4-corner perspective warp to $1654 \times 2339$, slice question ROIs. |
+| **3. Local OMR Bubble Scoring** | Raspberry Pi (OpenCV/NumPy) | $\le 120\text{ ms}$ | Adaptive thresholding, contour extraction, fill-ratio density check. |
+| **4. Visual Annotation & Local Save** | Raspberry Pi (OpenCV + SQLite) | $\le 150\text{ ms}$ | Draw bounding boxes, write row to `scanner_local.db`, save annotated JPEG. |
+| **Total Local Response Time** | **Raspberry Pi On-Device** | **$\approx 850\text{ ms}$ ($\le 1.0\text{ s}$)** | **Instant local grading at the edge!** |
+
+### 3.2 Full Hybrid Cloud Flow (With Heavy Handwritten & Essay AI)
+When an exam includes handwritten short-answer or multi-line essay questions:
+
+| Stage | Execution Location | Target Time | Description |
+| :--- | :--- | :--- | :--- |
+| **1. Local Edge Processing & OMR** | Raspberry Pi | $\le 850\text{ ms}$ | Capture, warp, slice, score MCQ bubbles, and draw local overlays. |
+| **2. Handwriting Crops Upload** | Pi $\rightarrow$ Hugging Face Spaces | $\le 450\text{ ms}$ | Send cropped handwriting boxes to cloud microservice. |
+| **3. Handwriting OCR (`TrOCR`)** | Hugging Face Spaces | $\le 1400\text{ ms}$ | Accelerated ONNX `TrOCR-small` batch inference on short answers and essay lines. |
+| **4. Essay Scoring (`DeBERTa-v3`)** | Hugging Face Spaces | $\le 450\text{ ms}$ | Semantic rubric similarity + `RapidFuzz` keyword coverage + feedback generator. |
+| **5. Cloud Sync & Save** | Pi / HF $\rightarrow$ Supabase | $\le 500\text{ ms}$ | Sync complete submission record and images to Supabase Postgres & Storage Bucket. |
+| **6. Realtime Dashboard Render** | Supabase $\rightarrow$ Vercel | $\le 150\text{ ms}$ | Online Teacher Dashboard updates analytics and displays complete graded sheet. |
+| **Total End-to-End Latency** | **Full Hybrid Ecosystem** | **$\approx 3.80\text{ s}$ ($\le 5.0\text{ s}$)** | **PASSES mandatory Response Time requirement.** |
 
 ---
 
-### 3.2 Backend REST API Specification (`http://localhost:8000/api`)
+## 4. REST API Contracts
+
+### 4.1 Raspberry Pi Edge API (`http://<pi-ip>:8001`)
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/system/status` | Checks Backend status, GPU/CPU device, loaded AI models, and pings the Raspberry Pi Edge Node. |
-| `GET` | `/api/exams` | Lists all configured exam templates and answer keys. |
-| `POST` | `/api/exams` | Creates or updates an exam template, answer key, and essay grading rubric. |
-| `POST` | `/api/scan/trigger` | Triggers a live scan from the Raspberry Pi Edge Node, runs full CV+AI grading, and returns the graded result. |
-| `POST` | `/api/scan/upload` | **Offline/Demo Fallback:** Accepts a direct image upload (`multipart/form-data`) and runs the exact same CV+AI grading pipeline. |
-| `GET` | `/api/submissions` | Lists all graded student submissions with summary scores and response times. |
-| `GET` | `/api/submissions/{id}` | Returns full per-question OCR, rubric breakdown, feedback, and annotated image URLs for a single submission. |
-| `GET` | `/api/calibration/metrics` | Returns stored sensor calibration data (focus vs. distance curve, distortion coefficients, lighting uniformity, and AI model validation metrics) for the UI charts. |
-| `POST` | `/api/calibration/test-frame` | Runs a live calibration measurement on a checkerboard or blank/exam sheet to demonstrate real-time sensor calibration to judges. |
+| `GET` | `/` | Serves the **Local Edge Dashboard** (preview, diagnostics, and locally scored overlays). |
+| `GET` | `/health` | Returns hardware status, camera mode (physical vs mock), CPU temperature, and RAM usage. |
+| `GET` | `/preview` | Returns an unchecked $640 \times 480$ JPEG stream for real-time camera alignment. |
+| `POST` | `/capture` | Captures 5MP frame, executes edge quality checks, activates LEDs, runs local CV+OMR, and stores in SQLite. |
+| `POST` | `/quality` | Runs full-frame quality checks without transferring image bytes; returns JSON metrics. |
+| `GET` | `/submissions/local` | Lists locally stored submissions from `scanner_local.db`. |
+| `POST` | `/sync` | Triggers background synchronization of unsynced local records to Supabase. |
+
+### 4.2 Hugging Face Spaces Heavy AI API (`https://<space-name>.hf.space/api`)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Verifies microservice health and loaded ONNX models (`TrOCR`, `DeBERTa-v3`). |
+| `POST` | `/api/score-heavy` | Accepts handwriting/essay image crops and rubric config; returns OCR transcriptions, scores, and feedback. |
+| `POST` | `/api/regrade` | Accepts `{ "exam_id": 1 }`, re-evaluates submissions against an updated answer key or rubric. |
 
 ---
 
-## 4. Database Schema (SQLite — `scanner.db`)
+## 5. Local & Cloud Database Schemas
 
-```mermaid
-erDiagram
-    EXAMS ||--o{ QUESTIONS : contains
-    EXAMS ||--o{ SUBMISSIONS : grades
-    SUBMISSIONS ||--o{ QUESTION_RESULTS : produces
+### 5.1 Local SQLite Schema on Raspberry Pi (`scanner_local.db`)
+```sql
+CREATE TABLE IF NOT EXISTS local_exams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    template_config JSON NOT NULL,
+    total_points REAL NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
-    EXAMS {
-        int id PK
-        string title
-        string template_version
-        float total_points
-        datetime created_at
-    }
+CREATE TABLE IF NOT EXISTS local_submissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exam_id INTEGER NOT NULL,
+    student_id_ocr TEXT,
+    raw_image_path TEXT NOT NULL,
+    warped_image_path TEXT NOT NULL,
+    annotated_image_path TEXT NOT NULL,
+    total_score REAL NOT NULL,
+    max_score REAL NOT NULL,
+    percentage REAL NOT NULL,
+    synced_to_cloud INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
-    QUESTIONS {
-        int id PK
-        int exam_id FK
-        string question_code "e.g., Q1_MCQ, Q6_TF, Q8_SHORT, Q10_ESSAY"
-        string question_type "MCQ | TF | SHORT | ESSAY"
-        string roi_bbox_json "[x, y, w, h] on normalized 1654x2339 canvas"
-        string correct_answer "Option letter or model reference text"
-        string rubric_json "Keywords, weights, and rubric criteria for essays"
-        float max_points
-    }
-
-    SUBMISSIONS {
-        int id PK
-        int exam_id FK
-        string student_id_ocr
-        string raw_image_path
-        string warped_image_path
-        string annotated_image_path
-        float total_score
-        float max_score
-        float percentage
-        float capture_ms
-        float warp_ms
-        float ocr_ms
-        float grading_ms
-        float total_ms
-        float focus_score
-        float illumination_uniformity
-        datetime created_at
-    }
-
-    QUESTION_RESULTS {
-        int id PK
-        int submission_id FK
-        int question_id FK
-        string roi_crop_path
-        string predicted_answer
-        float confidence
-        float awarded_points
-        float max_points
-        string status "CORRECT | PARTIAL | INCORRECT"
-        string feedback
-    }
+CREATE TABLE IF NOT EXISTS local_question_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    submission_id INTEGER NOT NULL,
+    question_code TEXT NOT NULL,
+    predicted_answer TEXT NOT NULL,
+    awarded_points REAL NOT NULL,
+    max_points REAL NOT NULL,
+    status TEXT NOT NULL,
+    FOREIGN KEY(submission_id) REFERENCES local_submissions(id)
+);
 ```
 
+### 5.2 Supabase Cloud Schema (PostgreSQL — Public / No RLS)
+- Symmetrical relational schema supporting cloud aggregation, JSONB rubric definitions, Supabase Storage URLs, and class analytics queries across multiple student submissions.
+
 ---
 
-## 5. Network Topologies for Exhibition Day
+## 6. Offline-First Operation & Exhibition Topologies
 
-To guarantee **zero network failures** during the capstone exhibition:
-1. **Primary Mode (Laptop Mobile Hotspot):** Enable the built-in Wi-Fi Hotspot on the Host Laptop (`SSID: CapAIScanner`, `WPA2`). The Raspberry Pi automatically connects to this SSID on boot with a static IP (e.g., `192.168.137.50`). Zero external router or school internet required.
-2. **Backup Mode (USB-Ethernet Gadget / Direct LAN):** If exhibition hall Wi-Fi interference is extreme, connect the Pi via USB/Ethernet cable or use the UI's live image upload mode (`POST /api/scan/upload`).
+1. **Standalone Offline Mode (Exhibition Hall Zero-Wi-Fi Fallback):**
+   - The Raspberry Pi requires **no internet access**.
+   - The operator connects a phone, tablet, or monitor to the Pi's local network (`http://192.168.x.x:8001/` or `http://cap-scanner.local:8001/`).
+   - The Pi captures, warps, grades MCQ/TF sheets locally, draws visual bounding boxes, and persists everything in `scanner_local.db` in $< 1.0\text{ second}$.
+2. **Online Cloud Sync Mode:**
+   - The Pi connects to available Wi-Fi (school internet or phone hotspot).
+   - Once grading completes, the sync agent pushes records to Supabase.
+   - The teacher opens `cap-ai-scanner.vercel.app` on any device to view class analytics and live submissions.

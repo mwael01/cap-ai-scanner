@@ -1,104 +1,167 @@
 # User Interface & Experience Specification (`05-ui-and-ux-spec.md`)
 
-## 1. UI Design Philosophy & `shadcn/ui` Stack
+## 1. Dual Dashboard Philosophy
 
-The Frontend Web Dashboard (`frontend/`, built with **React 18 + TypeScript + Vite + Tailwind CSS + `shadcn/ui` + Recharts + Lucide Icons**) is the primary visual centerpiece that Capstone Judges will interact with.
-
-Using **`shadcn/ui`** gives our capstone prototype a sleek, modern, scientific-instrument aesthetic out of the box without spending weeks writing custom CSS primitives.
-
-### 1.1 Core `shadcn/ui` & Companion Library Mapping
-| UI Feature | `shadcn/ui` & Companion Libraries | Purpose in Capstone Exhibition |
-| :--- | :--- | :--- |
-| **Top Telemetry Header** | `Badge`, `Tooltip`, `HoverCard`, `Separator` + `@tanstack/react-query` | Displays live Raspberry Pi connection indicator, GPU/CPU mode, and hoverable stage-by-stage latency breakdown (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`). |
-| **Main Workspace Navigation** | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` + `framer-motion` (`motion`) | Instant switching between the 4 core views with smooth animated stage transitions. |
-| **Interactive Annotated Sheet Canvas** | `Card`, `ToggleGroup`, `Tooltip` + **`react-zoom-pan-pinch`** + **Interactive SVG Overlay / `react-konva`** | Switches between `Raw 5MP`, `Warped A4`, and `Supervision + Interactive Vector Bounding Boxes` with zoom/pan and click-to-inspect question linking. |
-| **Drag & Drop Exam Upload Fallback** | **`react-dropzone`** + `Button` + `Dialog` | Allows dragging and dropping sample or local exam photos directly into the scanner studio when testing offline without the Pi. |
-| **Per-Question AI Breakdown** | `Accordion`, `Card`, `Progress`, `Badge`, `ScrollArea` + `framer-motion` | Displays cropped handwriting ROI, TrOCR transcription, semantic similarity progress bar, and `rapidfuzz` matched/missing rubric concept pills. |
-| **Live Rubric & Key Editor** | `Form`, `Input`, `Textarea`, `Select`, `Slider`, `Switch` | Lets judges tweak keywords, semantic weights ($w_{\text{sem}}$ vs. $w_{\text{kw}}$), or MCQ answers and trigger instant re-grading. |
-| **Calibration & Accuracy Charts** | `ChartContainer`, `ChartTooltip` (`shadcn/ui` + `Recharts`) | Renders interactive Laplacian Focus vs. Distance curves, 16-zone lighting heatmaps, and AI model confusion matrices ($\ge 85\%$ accuracy). |
-| **Notifications & Feedback** | `Sonner` (Toast notifications), `Alert`, `Dialog` | Alerts the user immediately if a scan is blurry (`Focus Score < 100`), missing an ArUco corner, or completed under the $5.0\text{s}$ SLA. |
-
----
-
-### 1.2 Three Capstone Constraints Addressed by the UI
-1. **Prove Measurable Design Requirements Live:** Real-time `shadcn/ui` `Badge` and `HoverCard` components on the top bar display **Response Time ($\text{ms}$)**, **Optical Sharpness Score**, **Illumination Uniformity ($\%$)**, and **Model Confidence ($\%$)**.
-2. **Demonstrate Input $\rightarrow$ Output State Changes Instantly:** Changing an exam sheet, covering a bubble, tilting the paper, or editing a rubric keyword immediately updates the visual overlays and calculated grade.
-3. **Resilient Dual-Trigger Workflow:** Supports both **1-Click Live Raspberry Pi Capture** (`POST /api/scan/trigger`) and **Instant Image Upload / Demo Preset Selection** (`POST /api/scan/upload`) so testing and demos never stall.
-
----
-
-## 2. Dashboard Navigation & Core Views
-
-The application uses a clean, modern single-page dashboard layout with **4 primary tabs**:
+To simultaneously satisfy **instant physical preview latency and sub-second local OMR grading** at the edge, alongside **rich pedagogical analytics** in the cloud without tethering a bulky laptop to the scanner, `cap-ai-scanner` splits its user experience into two distinct interfaces:
 
 ```mermaid
-flowchart LR
-    Nav["Top Navigation Bar\n(Pi Connection Status | GPU/CPU Badge | Latency SLA <= 5.0s)"]
-    Nav --> Tab1["1. Live Scanner & Grading Studio\n(Main Exhibition View)"]
-    Nav --> Tab2["2. Answer Key & Rubric Builder\n(Interactive Input-Output Demo)"]
-    Nav --> Tab3["3. Student Submissions & Analytics\n(Class Roster & CSV Export)"]
-    Nav --> Tab4["4. Calibration & AI Proof (>80%)\n(Judges' Rubric Verification View)"]
+flowchart TD
+    subgraph LocalEdge["1. Local Edge Dashboard (Raspberry Pi :8001)"]
+        Preview["Live Camera Alignment (/preview)"]
+        Sensors["Instant Sensor Pre-Checks (Sharpness & ArUco)"]
+        LocalGrade["Local OMR Engine & OpenCV Bounding Box Overlay"]
+        LocalStore[("Local SQLite / JSON 'scanner_local.db'")]
+        Preview --> Sensors --> LocalGrade --> LocalStore
+    end
+
+    subgraph OnlineCloud["2. Online Teacher Dashboard (Hosted on Vercel)"]
+        Analytics["Class & Student Performance Analytics"]
+        ExamMgmt["Exam Template & Rubric Builder (Upload & Keys)"]
+        SubmissionViewer["Annotated Bounding Box Viewer & Student Feedback"]
+        CalibrationHub["Sensor Calibration & AI Accuracy Proof Hub"]
+    end
+
+    LocalStore -. "When Online: Auto-Sync Scans & Scores" .-> SupaStorage[("Supabase Storage")] & SupaDB[("Supabase DB")]
+    LocalEdge -. "If Essay/Handwriting: Query Heavy AI" .-> HF[("Hugging Face Spaces AI")]
+    HF -. "Sync Essay Scores" .-> SupaDB
+    SupaDB --> OnlineCloud
 ```
 
 ---
 
-### View 1: Live Scanner & Grading Studio (Default Screen)
+## 2. Part A: Online Teacher Web Dashboard (Hosted on Vercel)
 
-Split into a **2-Column Interactive Layout**:
+The **Online Teacher Dashboard** (`frontend/`) is built with **React 18 + TypeScript + Vite + Tailwind CSS + `shadcn/ui` + Recharts + `@supabase/supabase-js`**. It is deployed on Vercel and accessible anywhere from a teacher's laptop, tablet, or phone.
 
-#### Left Column: Scanner Control & Annotated Sheet Canvas
+### 2.1 Core Views Overview
+
+The dashboard provides a top telemetry bar and **4 primary workspaces**:
+1. **Class Analytics Hub** — Deep student performance metrics, difficulty distributions, and topic mastery.
+2. **Exam & Rubric Manager** — Upload new exams, set MCQ/TF answer keys, and configure essay rubrics.
+3. **Live Grading & Submission Studio** — Interactive sheet zoom/pan viewer with vector bounding boxes and OCR breakdown.
+4. **Sensor Calibration & AI Accuracy Hub** — Interactive calibration curves and $\ge 85\%$ model accuracy evidence.
+
+---
+
+### 2.2 View 1: Class & Student Performance Analytics (Teacher Hub)
+
+Designed specifically to empower teachers with actionable diagnostic insights into classroom performance:
+
+#### A. Class Summary & Grade Distribution Strip
+- **Key Metrics Row:** Class Mean Score, Median Score, Pass Rate (%), Highest/Lowest Scores, and Standard Deviation.
+- **Score Distribution Histogram:** Bar chart plotting student counts across grade bands (`A: 90-100%`, `B: 80-89%`, `C: 70-79%`, `D: 60-69%`, `F: <60%`).
+
+#### B. Question Difficulty & Discrimination Analysis
+- **Difficulty Index Chart:** Horizontal bar chart displaying the percentage of students answering each question correctly ($P = \frac{R}{N}$):
+  - **Green ($P \ge 75\%$):** Easy / Well-mastered questions.
+  - **Amber ($40\% \le P < 75\%$):** Moderate difficulty / Ideal discrimination.
+  - **Red ($P < 40\%$):** Difficult / Class-wide struggle area.
+- **Misconception & Distractor Breakdown:** For objective questions, shows which incorrect options were chosen most frequently (e.g., *"45% of students picked Option C instead of B on Question 3"*).
+
+#### C. Rubric Criteria & Concept Mastery Radar
+- **Concept Mastery Radar / Progress Bars:** Tracks student comprehension of specific learning objectives across short-answer and essay questions:
+  - e.g., *"Photoreceptor Signal Transduction: 88% Mastery"*
+  - e.g., *"Hyperpolarization & Calcium Channel Closure: 42% Mastery (Action Needed)"*
+- Generates a **Class Recommendations Summary** highlighting topics that require review before the next exam.
+
+#### D. Student Roster Table & Report Export
+- **Searchable Roster:** Columns for `Student ID`, `Student Name`, `Total Score`, `Percentage`, `Letter Grade`, `Scan Latency`, and `Status`.
+- **Student Drill-Down Modal:** Clicking any student opens their complete submission with handwritten crops, TrOCR transcription, and teacher feedback.
+- **1-Click Export:** `[Export Grades to CSV]` and `[Print Complete Class Diagnostic Report (PDF)]`.
+
+---
+
+### 2.3 View 2: Exam & Rubric Management (Upload & Key Editor)
+
+Allows educators to quickly deploy new exams and test keys without touching any backend code:
+
+#### A. Exam Template Creation & Upload
+- **Exam Details:** Form fields for Exam Title, Subject, Grade Level, and Total Points.
+- **Template Layout Uploader:** Drag-and-drop an A4 exam template PDF or layout JSON defining the ArUco marker coordinates and question bounding boxes.
+
+#### B. Visual Objective Answer Key Builder
+- **Interactive Question Grid:**
+  - **Multiple Choice (Questions 1–5):** Clickable `[A] [B] [C] [D]` button toggles to select the correct answer option, with point weight assignment.
+  - **True/False & Matching (Questions 6–10):** Clickable `[T] [F]` toggles and matching target selectors.
+
+#### C. Short-Answer & Essay Rubric Builder
+- **Model Reference Answer Textbox:** The teacher enters the ideal model response ($T_{\text{ref}}$).
+- **Required Rubric Concept Phrases:** Add or remove critical keywords/concepts with fuzzy matching tolerance (powered by `RapidFuzz` $\ge 85$ ratio).
+- **Scoring Weights Slider:** Adjust the balance between semantic comprehension ($w_{\text{sem}}$) and keyword coverage ($w_{\text{kw}}$):
+  $$\text{Default: } w_{\text{sem}} = 60\%, \quad w_{\text{kw}} = 40\%$$
+- **Feedback Templates:** Configure custom suggestions for students missing specific concepts.
+
+#### D. Dynamic Live Re-grading
+- **`[Save & Re-Grade All Submissions]` Button:** Modifying an answer key or rubric triggers an immediate re-evaluation job via the Hugging Face AI microservice, updating grades across existing submissions in real time. This directly fulfills the Capstone Requirement to *"demonstrate changes in system outputs as a function of changing inputs"*.
+
+---
+
+### 2.4 View 3: Live Scanner & Submission Inspection Studio
+
+#### Left Column: Interactive Annotated Sheet Canvas
 - **Action Bar:**
-  - Primary Button: **`[Scan from Raspberry Pi Camera]`** (triggers 5MP capture over Wi-Fi).
-  - Secondary Button: **`[Upload Exam Image]`** / **`[Load Sample Test Sheet ▾]`** (fallback & rapid comparison).
-  - View Toggle: `[Original Raw 5MP] | [Undistorted & Warped A4] | [AI Bounding Box Overlay]`.
-- **Interactive Annotated Sheet Viewer:**
-  - Displays the aligned A4 exam sheet with color-coded bounding boxes:
-    - **Green Box (`#10B981`):** Full credit (e.g., `Q1: B [Correct - 99.4%]`).
-    - **Amber Box (`#F59E0B`):** Partial credit on short answer/essay (e.g., `Q14: 3.0 / 4.0 pts`).
-    - **Red Box (`#EF4444`):** Incorrect answer, showing both the student's mark and the correct answer indicator.
-  - Clicking any bounding box on the image scrolls the Right Column directly to that question's detailed AI inspection card.
+  - Primary: `[Scan from Raspberry Pi]` (dispatches IoT capture).
+  - Secondary: `[Upload Exam Image]` (direct disk upload fallback via `react-dropzone`).
+  - Canvas Modes: `[Raw 5MP Frame]` | `[Warped A4 Sheet]` | `[AI Bounding Box Overlay]`.
+- **Zoomable Vector Canvas (`react-zoom-pan-pinch`):**
+  - High-resolution aligned canvas ($1654 \times 2339$).
+  - Color-coded bounding boxes:
+    - **Green (`#10B981`):** Full credit (e.g., `Q1: B [Correct - 99.4%]`).
+    - **Amber (`#F59E0B`):** Partial credit on essay (e.g., `Q14: 3.0 / 4.0 pts`).
+    - **Red (`#EF4444`):** Incorrect answer, showing student mark vs correct key.
+  - Clicking any bounding box smoothly scrolls the Right Column to that question's AI inspection card.
 
-#### Right Column: Telemetry Strip & Per-Question AI Breakdown
-- **4-Metric Telemetry Strip (Design Requirements Proof):**
-  1. **Response Time:** e.g., `3.42 s / 5.00 s Target (PASS)` with hover breakdown (`Capture: 410ms | Warp: 110ms | OCR: 1620ms | Grading: 480ms`).
-  2. **AI Confidence / Accuracy:** e.g., `92.8% Mean Confidence`.
-  3. **Optical Sharpness (Laplacian):** e.g., `168.4 (Sharp @ 30cm — 218 DPI)`.
-  4. **Lighting Uniformity:** e.g., `94.1% Uniform (Variance 5.9% < 10%)`.
-- **Overall Score Summary Card:**
-  - Displays Student ID (extracted via OCR), Total Score (e.g., `18.5 / 20.0 — 92.5%`), Grade Badge (`A`), and overall summary feedback.
-- **Question-by-Question Inspection Cards:**
-  - **OMR / True-False Cards:** Shows the cropped bubble row, detected choice, fill density, and model confidence.
-  - **Handwritten Short Answer & Essay Cards:**
-    - Displays the **exact cropped handwriting image** next to the **TrOCR extracted text** (with an optional edit/re-grade button).
-    - Shows **Semantic Similarity Score** (`88%`), **Matched Rubric Keywords** (green pills), **Missing Rubric Keywords** (red pills), and the generated **Student Feedback** paragraph.
+#### Right Column: Telemetry Strip & Question Breakdown
+- **Telemetry Badges:** End-to-end Response Time (e.g. `4.12s / 5.00s Target`), AI Confidence (`93.4%`), Sharpness (`168.4`), and Lighting Uniformity (`94.2%`).
+- **Score Card:** Extracted Student ID, Total Points, Percentage, and Letter Grade.
+- **Detailed Question Cards:**
+  - OMR Cards: Cropped bubble image, detected choice, and model confidence.
+  - Handwriting Cards: Cropped handwriting crop beside the TrOCR transcription, matched concept pills (green), missing concept pills (red), and generated constructive feedback paragraph.
 
 ---
 
-### View 2: Answer Key & Rubric Builder (Proving Input $\rightarrow$ Output Reactivity)
+### 2.5 View 4: Sensor Calibration & AI Accuracy Proof (Judges' Hub)
 
-Allows the team or a judge to modify the grading criteria in real time:
-- **OMR & T/F Quick Toggle Grid:** Click `A / B / C / D` or `T / F` buttons to change the correct answer for any objective question.
-- **Short-Answer & Essay Rubric Editor:**
-  - Edit the **Model Reference Answer** text.
-  - Add or remove **Required Rubric Keywords / Concepts** and adjust their point weights ($w_{\text{sem}}$ vs. $w_{\text{kw}}$).
-  - Click **`[Save & Re-Grade Current Sheet]`** $\rightarrow$ Re-runs grading in $< 500\text{ ms}$ so judges immediately see the score and feedback change as a function of the updated rubric.
-
----
-
-### View 3: Student Submissions & Analytics Log
-
-- **Submissions Table:** Lists all scanned exams stored in SQLite (`Submission ID`, `Student ID`, `Timestamp`, `Score %`, `Latency (s)`, `Focus Score`, `Actions`).
-- **Question Difficulty Chart:** Bar chart showing class accuracy per question to help teachers identify which topics students struggled with most.
-- **Export Button:** One-click **`[Export Grades & Feedback to CSV / PDF Report]`**.
-
----
-
-### View 4: Sensor Calibration & AI Evaluation Hub (Judges' Verification Tab)
-
-Dedicated specifically to answering Capstone Exhibition Rubric questions on the spot:
 1. **Sensor Calibration Sub-Tab:**
-   - **Live Calibration Tester:** Button to capture a live frame from the Pi and plot its real-time 16-zone luminance uniformity heatmap and Laplacian sharpness score on the calibration curve.
-   - **Documented Calibration Curves:** Interactive charts of (a) Focus Score vs. Distance ($15\text{–}45\text{ cm}$), (b) Checkerboard Lens Distortion Matrix $K, D$ & Reprojection Error ($0.28\text{ px}$), and (c) Raw vs. CLAHE Normalized Illumination profile.
-2. **AI Accuracy & Datasets ($\ge 80\%$) Sub-Tab:**
-   - Displays the dataset summary table (OMR Dataset, IAM + Pi Camera Handwriting Dataset, ASAP-SAS STEM Dataset).
-   - Renders Confusion Matrices and Accuracy/QWK bar charts proving every model exceeds the mandatory **$80\%$ accuracy threshold** ($\text{OMR} = 98.8\%$, $\text{TrOCR} = 89.2\%$, $\text{DeBERTa Essay Grader} = 86.5\%$).
+   - Interactive plot of **Laplacian Variance vs. Stand Distance ($15\text{–}45\text{ cm}$)** proving optimal focus at $30\text{ cm}$.
+   - Checkerboard Intrinsic Matrix $K, D$ with Reprojection Error curve ($< 0.35\text{ px}$).
+   - 16-zone surface luminance heatmap demonstrating $<10\%$ lighting variation.
+2. **AI Model Accuracy ($\ge 80\%$) Sub-Tab:**
+   - Training datasets summary table (IAM, EMNIST, ASAP-SAS).
+   - High-resolution Confusion Matrices for OMR ($\ge 98\%$), TrOCR ($\ge 88\%$), and DeBERTa essay grading ($\ge 86\%$), directly verifying the Capstone Rubric requirement.
+
+---
+
+## 3. Part B: Local Edge Dashboard (Served by Raspberry Pi)
+
+The **Local Edge Dashboard** is a high-speed, lightweight web interface served directly by the Raspberry Pi at `http://<pi-ip>:8001/` (or via mDNS `http://cap-scanner.local:8001/`).
+
+```mermaid
+flowchart LR
+    StandCam["OV5647 5MP Camera"] --> PiStream["FastAPI /preview Stream"]
+    PiStream --> LocalUI["Local Edge Dashboard\n(Browser on Phone/Tablet/LAN)"]
+    LocalUI --> Operator["Operator aligns paper & presses Scan"]
+    Operator --> Trigger["Trigger 5MP Capture + Local OMR"]
+    Trigger --> LocalDB[("Save to scanner_local.db")]
+    LocalDB --> InstantResult["Render Bounding Box Overlay (< 1.0s)"]
+    LocalDB -. "Sync when Online" .-> SupaPush["Upload to Supabase Storage & DB"]
+```
+
+### 3.1 Responsibilities & Features
+- **Ultra-Low Latency:** Optimized to load instantly on any device connected to the local Wi-Fi network without external cloud round-trips.
+- **Live Alignment Stream (`/preview`):** Streams a continuous $640 \times 480$ preview of the overhead camera stand with an overlay framing rectangle, allowing the operator to center and align the A4 sheet in under 2 seconds.
+- **Real-Time Quality Diagnostics Strip:**
+  - **Optical Sharpness Meter:** Live Laplacian focus variance score with green/red status badge ($\ge 120$ threshold).
+  - **Fiducial Indicators:** 4 indicator pills for ArUco corners `[0] [1] [2] [3]`, lighting up green as soon as each corner is clearly visible in the frame.
+  - **Lighting Uniformity Preview:** 3x3 grid brightness uniformity check warning against harsh room shadows.
+- **1-Click "Scan & Grade" Button:**
+  - Triggers full $2592 \times 1944$ capture (`POST /capture`).
+  - Activates physical hardware indicators: brief green pulse on BCM24 for valid captures, or two red pulses on BCM25 with beeps for rejected captures.
+  - Executes local homography warp, ROI slicing, and deterministic bubble grading in $< 800\text{ ms}$.
+  - Saves the graded submission and generated OpenCV annotated JPEG into the local SQLite database (`scanner_local.db`).
+- **Instant Local Result Viewer:**
+  - Immediately displays the warped A4 sheet overlaid with green/red bounding boxes, total score badge, and per-question bubble status in **$< 1.0\text{ second}$**.
+- **Offline Mode Toggle & Cloud Sync Status:**
+  - **Offline Mode Switch:** Allows the operator to force 100% offline grading during demos or unreliable Wi-Fi.
+  - **Sync Badge:** Shows current cloud sync status (e.g., `[✓ Synced]` or `[3 Scans Queued for Sync]`), with a manual `[Sync Now]` button.
+- **Hardware Telemetry Strip:** Displays Pi CPU temperature, RAM usage, storage space, and camera mode (Physical OV5647 vs. Mock Demo Mode).

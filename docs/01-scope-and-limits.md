@@ -2,7 +2,7 @@
 
 ## 1. Purpose of This Document
 
-This project is a **Grade 12 Semester 1 STEM Capstone Prototype (2026–2027)** under **Pathway B (Educational Environment)**. It is **not** a commercial SaaS product requiring multi-year maintenance, enterprise security compliance, or arbitrary third-party integrations.
+This project is a **Grade 12 Semester 1 STEM Capstone Prototype (2026–2027)** under **Pathway B (Educational Environment)**. It is **not** a commercial enterprise SaaS product requiring multi-year maintenance, billing, or complex role-based access control.
 
 To ensure the team delivers a **100% functional, testable, reliable, and high-scoring prototype** by exhibition day, this document defines strict scope boundaries.
 
@@ -13,6 +13,9 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
 ### 2.1 Hardware & Sensing (Raspberry Pi Edge Node)
 - **Single-Page Overhead Scanning Rig:** A portable stand (3D-printed, laser-cut wood/acrylic, or rigid foamboard) holding the **Raspberry Pi (3B/3B+/Zero 2 W)** and **5MP OV5647 Camera** at a fixed height (~$28\text{–}32\text{ cm}$) above a flat A4 sheet base with diffused LED strip illumination.
 - **Macro Focus Calibration:** Manual adjustment of the 5MP OV5647 lens (~$1/4$ to $1/2$ counter-clockwise turn) to focus sharply at $30\text{ cm}$ instead of infinity.
+- **Physical Feedback Indicators:** BCM24 (green) and BCM25 (red) LEDs for instant scan acceptance or rejection signaling, with support for active buzzer beep patterns on BCM23.
+- **Edge-First Computer Vision & OMR Engine:** Direct on-device execution of lens undistortion, ArUco 4-corner homography warp to normalized A4 ($1654 \times 2339$), ROI slicing, and **local deterministic OMR bubble grading** in $< 800\text{ ms}$.
+- **Offline-Only Mode & Local Storage:** Standalone local scoring of objective exams with persistence in a **local SQLite database (`scanner_local.db`) or structured JSON store**, accompanied by an automatic cloud sync agent when online.
 - **Documented Sensor Calibration Suite:**
   1. **Intrinsic Camera Calibration:** OpenCV checkerboard calibration (`cv2.calibrateCamera`) to remove barrel/pincushion lens distortion and establish the pixel-to-millimeter ratio ($\text{DPI}$).
   2. **Focus/Sharpness vs. Distance Curve:** Quantitative plot of Laplacian variance ($\sigma^2_{\nabla^2 I}$) across stand heights from $15\text{ cm}$ to $45\text{ cm}$, proving optimal placement at $30\text{ cm}$.
@@ -28,19 +31,29 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
   - **Section D — Multi-Line Essay / Paragraph Answer:** 1 structured multi-line box (3–5 lines) for an English conceptual explanation graded against a rubric.
 
 ### 2.3 Custom AI & Computer Vision Pipeline
-- **Custom Model #1 (OMR & Grid Detection):** Custom-trained **YOLOv8n** (or lightweight CNN classifier) trained to classify marked, unmarked, and crossed-out bubbles/checkboxes, benchmarked against deterministic OpenCV pixel-density thresholding.
-- **Custom Model #2 (English Handwriting Recognition):** Fine-tuned **TrOCR (`microsoft/trocr-base-handwritten` / `trocr-small-handwritten`)** or **CRNN** evaluated on IAM/EMNIST + a custom in-domain handwriting test set captured via the 5MP Pi camera.
-- **Custom Model #3 (Automated Short-Answer & Essay Scoring):** Fine-tuned **DeBERTa-v3** or **Sentence-Transformers (SBERT)** regression/classification head trained on the **ASAP-AES / Mohler Short-Answer Dataset** to score student responses against the teacher's reference rubric and generate targeted feedback.
+- **Edge Model #1 (OMR & Grid Detection — Runs on Pi):** Deterministic adaptive-thresholding and contour pixel-density classifier (and/or lightweight numpy model) executing on the Pi to classify marked, unmarked, and crossed-out bubbles in $< 300\text{ ms}$.
+- **Cloud Model #2 (English Handwriting Recognition — Hugging Face Spaces):** Fine-tuned **TrOCR (`microsoft/trocr-small-handwritten`)** evaluated on IAM/EMNIST + a custom in-domain handwriting test set captured via the 5MP Pi camera, accelerated via **ONNX Runtime / HuggingFace `optimum`**.
+- **Cloud Model #3 (Automated Short-Answer & Essay Scoring — Hugging Face Spaces):** Fine-tuned **DeBERTa-v3** or **Sentence-Transformers (SBERT)** regression/classification head trained on the **ASAP-SAS / Mohler Short-Answer Dataset** combined with **RapidFuzz** fuzzy keyword matching to score student responses against the teacher's reference rubric and generate targeted feedback.
+- **Model Training on Google Colab:** Datasets, training logs, loss curves, and evaluation plots trained on Google Colab T4 GPUs and stored in `notebooks/`.
+- **Model Serving on Hugging Face Spaces:** Containerized FastAPI AI service deployed on Hugging Face Spaces to run 24/7 inference for heavy handwriting and essay grading without requiring local server setup.
 - **Rubric Proof ($\ge 80\%$ Accuracy):** Saved training curves, confusion matrices, F1 scores, and Quadratic Weighted Kappa (QWK) / Pearson correlation charts achieving **$\ge 85\%$ overall accuracy**.
 
-### 2.4 Local Private Cloud & Exhibition Web UI
-- **Wireless Edge-to-Cloud Communication:** Wi-Fi REST API between the Pi Edge Node and the Host Laptop ("Local Private Cloud").
-- **SQLite Persistence:** Zero-configuration single-file database (`scanner.db`) storing exam keys, rubrics, scanned submissions, per-question breakdowns, and sensor calibration logs.
-- **React + Tailwind Exhibition Dashboard:**
-  - **Live Scanner & Telemetry Tab:** Triggers Pi capture (or file upload fallback), shows live stage latency (`capture_ms`, `warp_ms`, `ocr_ms`, `grading_ms`), sharpness score, and lighting uniformity.
-  - **Annotated Grading Viewer:** Displays the warped exam sheet overlaid with color-coded bounding boxes (green = correct, yellow = partial, red = incorrect), extracted OCR text, rubric score breakdown, and constructive student feedback.
-  - **Answer Key & Rubric Editor:** Allows judges to modify the answer key or essay rubric live and immediately observe the change in system output (satisfying the Capstone constraint: *"show the change in system outputs or states as a function of changing inputs"*).
-  - **Calibration & Model Accuracy Showcase:** Built-in charts displaying the 4 measurable design requirements and $\ge 80\%$ accuracy proof.
+### 2.4 Cloud Infrastructure & Dual Web Dashboards
+- **Zero-Friction Cloud Persistence & Sync (Supabase):**
+  - **PostgreSQL Database:** Stores exams, questions, answer keys, rubrics, submissions, and sensor calibration metrics.
+  - **Public Storage Bucket (`exam-scans`):** Stores high-resolution raw 5MP captures, warped A4 sheets, cropped handwriting ROIs, and annotated visual overlays synced from the Pi.
+  - **Zero Auth / Open RLS:** Configured strictly without login or Row-Level Security barriers so teachers, students, and judges can use the system immediately without authentication friction.
+- **Online Teacher Dashboard (Hosted on Vercel):**
+  - **Teacher Usability & Exam Manager:** Upload new exam templates, configure MCQ/TF answer keys, define short-answer/essay rubrics (model answers, keyword weights), and trigger dynamic live re-grading.
+  - **Student Performance Analytics:** Class score distribution histograms, question difficulty indices (% correct), misconception & rubric concept mastery radar charts, and downloadable CSV/PDF grade reports.
+  - **Detailed Submission Viewer:** Interactive vector bounding boxes, handwriting crops, TrOCR transcriptions, and constructive feedback.
+  - **Exhibition Verification Hub:** Interactive sensor calibration curves and AI model accuracy evidence.
+- **Local Edge Dashboard (Served by Raspberry Pi):**
+  - Served directly from the Pi (`http://<pi-ip>:8001/`) on the local Wi-Fi network.
+  - Provides a high-speed live camera alignment stream (`/preview`) at 640x480.
+  - Shows real-time edge quality pre-check diagnostics (Laplacian focus score, ArUco corner indicators 0–3, and 3x3 lighting uniformity).
+  - Renders immediate locally scored results from the local SQLite/JSON database with overlay bounding boxes.
+  - Displays cloud synchronization status and an **Offline Mode toggle**.
 
 ---
 
@@ -50,19 +63,23 @@ To prevent scope creep and wasted engineering hours, the following are **strictl
 
 | Excluded Feature | Why It Is Out of Scope | Capstone Alternative |
 | :--- | :--- | :--- |
-| **User Login / Auth / RBAC** | Zero value for capstone rubric; adds UI friction during exhibition demos. | Direct boots into the teacher/exhibition dashboard. |
-| **Multi-Page Stapled Booklets / Mechanical Feeders** | Mechanical paper feeders jam easily and distract from AI/IT theme. | Single-sheet A4 manual placement under the overhead rig. |
-| **Unstructured / Free-Form Blank Paper** | Detecting arbitrary layouts on lined notebook paper drops OCR accuracy below 80%. | Standardized A4 template with 4 corner ArUco markers and predefined ROI boxes. |
+| **User Login / Auth / RBAC** | Zero value for capstone rubric; creates auth errors and friction during live exhibition demos. | **Open Supabase Access (No Auth / No RLS):** Direct boots into the teacher dashboard and public REST access. |
+| **Runtime Host Laptop Dependency** | Requiring a dedicated laptop tethered beside the Pi adds operational risk, bulk, and complexity. | **Cloud-Hosted Ecosystem:** Pi uploads directly to Supabase; Hugging Face Spaces runs AI; Vercel hosts UI. |
+| **Multi-Page Booklets / Paper Feeders** | Mechanical paper feeders jam easily and distract from AI/IT theme. | Single-sheet A4 manual placement under the overhead rig. |
+| **Unstructured / Free-Form Paper** | Detecting arbitrary layouts on lined notebook paper drops OCR accuracy below 80%. | Standardized A4 template with 4 corner ArUco markers and predefined ROI boxes. |
 | **Arabic or Bilingual Handwriting** | Requires separate right-to-left OCR models and doubles training time. | **English-only** exams, handwriting, and essay rubrics. |
-| **Heavy Deep Learning on the Pi** | Pi 3B / Zero 2 W has $\le 1\text{ GB}$ RAM and will crash or take $>60\text{s}$ per scan. | Pi performs capture + fast OpenCV pre-check; Host Laptop runs PyTorch models. |
-| **External Paid Cloud Hosting (AWS/GCP)** | Requires internet access (unreliable at exhibition halls) and recurring costs. | **Local Private Cloud** (Host Laptop + SQLite over local Wi-Fi hotspot). |
-| **Complex Mathematical Equations / Diagrams** | Multi-line LaTeX/diagram parsing is a PhD-level problem outside standard grading. | Textual English short answers, numbers, and conceptual paragraph essays. |
+| **Heavy Deep Learning on the Pi** | Pi 3B / Zero 2 W has $\le 1\text{ GB}$ RAM and will crash or take $>60\text{s}$ on large Transformers. | Pi runs local CV warp, ROI slicing, and fast OMR bubble scoring; heavy Transformers (TrOCR, DeBERTa) run on Hugging Face Spaces. |
+| **Paid Enterprise Cloud Swarms (AWS/GCP)** | Adds unnecessary cost, complex IAM policies, and cloud infrastructure overhead. | Free-tier platforms (**Vercel, Supabase, Hugging Face Spaces, Google Colab**). |
+| **Complex Math Equations / Diagrams** | Multi-line LaTeX/diagram parsing is a PhD-level problem outside standard grading. | Textual English short answers, numbers, and conceptual paragraph essays. |
 
 ---
 
 ## 4. Definition of "Done" for Exhibition Day
 
 The project is considered **100% complete** when:
-1. A judge can place a filled A4 exam sheet under the Raspberry Pi camera rig, click **"Scan & Grade"** on the Web Dashboard, and see the complete graded result with visual bounding boxes and feedback in **$\le 5.0\text{ seconds}$**.
-2. A judge can alter an input (e.g., cover a bubble, write a different answer, tilt the paper by $15^\circ$, or change the rubric keywords in the UI) and immediately verify the corresponding change in system state and output score.
-3. The team can open the **Calibration & Evaluation Tab** (plus Jupyter Notebooks and printed logbooks) showing documented sensor calibration curves and **$\ge 85\%$ model accuracy** across the evaluation dataset.
+1. An operator can align an A4 exam sheet using the **Local Edge Dashboard** preview, trigger capture, see the physical LED pulse acceptance, and view immediate local OMR scoring results with bounding box overlays in **$< 1.0\text{ second}$**.
+2. In **Offline Mode**, the Pi autonomously scores objective exams and stores all submissions and images in a **local SQLite database (`scanner_local.db`) or JSON files** with zero internet connection.
+3. When internet is active, the Pi automatically synchronizes local submissions and images to **Supabase**, and offloads any essay/handwriting questions to the **Hugging Face Spaces AI engine**, rendering the complete scored exam on the **Online Vercel Dashboard** in **$\le 5.0\text{ seconds}$**.
+4. A teacher or judge can modify the answer key or rubric in the Online Dashboard and immediately observe the dynamic update in student scores and feedback.
+5. The teacher can explore the **Class Analytics** view to inspect question difficulty, concept mastery, and export class reports.
+6. The team can open the **Calibration & Evaluation Hub** showing documented sensor calibration curves and **$\ge 85\%$ model accuracy** across the evaluation dataset.

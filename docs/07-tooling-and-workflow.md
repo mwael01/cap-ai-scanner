@@ -4,7 +4,7 @@
 
 Python dependencies are managed with `uv`, never raw `pip`, Poetry, or manually
 created virtual environments. The edge environment and lockfile live in `edge/`;
-future laptop inference dependencies belong in a separate `backend/` project.
+cloud AI inference dependencies belong in a separate `backend/` project.
 
 From the repository root:
 
@@ -82,15 +82,20 @@ uv run --locked --no-sync python -m edge_node.check
 ```
 
 Keep heavy AI libraries out of the edge environment, including PyTorch,
-Transformers, Ultralytics, ONNX Runtime, and Optimum. Use the laptop for inference.
+Transformers, Ultralytics, ONNX Runtime, and Optimum. Heavy NLP/OCR inference
+runs in the cloud container on Hugging Face Spaces, and model training takes place in Google Colab.
+The Pi handles OpenCV homography warping, local OMR bubble scoring, and local SQLite caching.
 Do not install `uvicorn[standard]` or GUI OpenCV extras without a demonstrated need.
 
 ## Planned tooling
 
-Backend, frontend, training notebooks, template generation, and full-stack task
-commands are not implemented yet. The architecture documents describe their target
-design, including React/TypeScript/Vite, Tailwind and shadcn/ui, TanStack Query,
-SQLite/SQLModel, and laptop-only ML acceleration.
+Edge OMR scoring, local persistence, cloud sync, heavy AI microservices, frontend dashboards, and training notebooks will be implemented across subsequent milestones:
+- **Local Edge CV & OMR (Raspberry Pi):** Local OpenCV perspective warping, ROI slicing, and deterministic bubble grading in `edge/`, persisting to `edge/data/scanner_local.db` via standard library `sqlite3`.
+- **Cloud Persistence & Sync (Supabase):** Managed PostgreSQL schema and public Storage Bucket (`exam-scans`) with open RLS policies and public `anon` credentials (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), populated by the Pi's background sync client.
+- **Heavy AI Scoring Microservice (Hugging Face Spaces):** Containerized FastAPI service in `backend/` running ONNX Runtime / Optimum models (`TrOCR` handwriting OCR, `DeBERTa-v3` essay grading), managed with `uv` and tested with `pytest`.
+- **Model Training (Google Colab):** Jupyter notebooks in `notebooks/` leveraging free T4 GPUs for training, evaluation curves, and ONNX export.
+- **Online Teacher Dashboard (Vercel):** React + TypeScript + Vite + Tailwind + `shadcn/ui` in `frontend/`, managed with modern JS tooling and deployed to Vercel.
+- **Local Edge Dashboard (Raspberry Pi):** Lightweight embedded UI in `edge/` providing high-speed camera preview (`/preview`), instant sensor diagnostics, and locally scored result displays.
 
 Add task commands as their services become runnable. Use Ruff for Python linting
 and formatting, and keep camera and API tests independent of physical hardware.
