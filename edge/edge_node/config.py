@@ -1,8 +1,9 @@
 """Validated edge configuration, independent of the shell's working directory."""
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EDGE_ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +29,17 @@ class Settings(BaseSettings):
     quality_min_sharpness: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
     quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
+    indicator_mode: Literal["disabled", "mock", "gpio"] = "disabled"
+    green_led_pin: int = Field(default=17, ge=2, le=27)
+    red_led_pin: int = Field(default=27, ge=2, le=27)
+    buzzer_pin: int = Field(default=18, ge=2, le=27)
+    indicator_gpio_chip: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def distinct_indicator_pins(self) -> "Settings":
+        if len({self.green_led_pin, self.red_led_pin, self.buzzer_pin}) != 3:
+            raise ValueError("The two LEDs and buzzer must use distinct GPIO pins")
+        return self
 
     @field_validator("capture_dir", "mock_image_dir")
     @classmethod

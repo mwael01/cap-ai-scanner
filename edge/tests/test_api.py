@@ -12,21 +12,24 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from gpiozero.pins.mock import MockFactory, MockPWMPin
 
 from edge_node.api import create_app
 from edge_node.camera import CameraError, MockCamera, RpicamCamera, create_camera
 from edge_node.config import EDGE_ROOT, Settings
+from edge_node.indicators import Indicators
 from edge_node.quality import assess_quality
 
 
 class DemoApiTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.settings = Settings(_env_file=None, mock_camera=True)
+        self.settings = Settings(
+            _env_file=None, mock_camera=True, indicator_mode="mock"
+        )
         self.app = create_app(self.settings)
-        self.client = TestClient(self.app)
+        self.client = self.enterContext(TestClient(self.app))
         self.process = patch("edge_node.camera.subprocess.run").start()
         self.addCleanup(patch.stopall)
-        self.addCleanup(self.client.close)
 
     def tearDown(self) -> None:
         self.process.assert_not_called()
@@ -249,6 +252,73 @@ class DemoApiTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertEqual(request.result(timeout=5).status_code, 200)
+
+    def test_feedback_follows_acceptance_and_polling_does_not_retrigger_sound(
+        self,
+    ) -> None:
+        self.assertEqual(self.client.post("/capture").status_code, 200)
+        health = self.client.get("/health").json()
+        feedback = health["indicators"]
+        self.assertEqual(feedback["mode"], "mock")
+        self.assertEqual(feedback["state"], "accepted")
+        self.assertTrue(feedback["green_on"])
+        self.assertFalse(feedback["red_on"])
+        self.assertEqual(feedback["success_tones_started"], 1)
+        self.assertEqual(feedback["capture_id"], health["last_capture"]["capture_id"])
+        self.client.get("/preview?sample=demo-dark")
+        self.client.get("/health")
+        self.assertEqual(
+            self.client.get("/health").json()["indicators"]["success_tones_started"], 1
+        )
+        rejected = self.client.post("/quality?sample=demo-dark").json()
+        self.assertFalse(rejected["quality"]["accepted"])
+        feedback = rejected["indicators"]
+        self.assertEqual(feedback["state"], "rejected")
+        self.assertFalse(feedback["green_on"])
+        self.assertTrue(feedback["red_on"])
+        self.assertFalse(feedback["tone_playing"])
+        self.assertEqual(feedback["success_tones_started"], 1)
+
+    def test_capture_error_is_silent_red_and_next_success_recovers(self) -> None:
+        with patch(
+            "edge_node.api.assess_quality", side_effect=CameraError("bad pixels")
+        ):
+            self.assertEqual(self.client.post("/capture").status_code, 503)
+        feedback = self.client.get("/health").json()["indicators"]
+        self.assertEqual(feedback["state"], "error")
+        self.assertTrue(feedback["red_on"])
+        self.assertFalse(feedback["tone_playing"])
+        accepted = self.client.post("/quality").json()
+        self.assertEqual(accepted["indicators"]["state"], "accepted")
+        self.assertEqual(accepted["indicators"]["success_tones_started"], 1)
+
+    def test_output_failure_degrades_health_without_losing_the_quality_result(
+        self,
+    ) -> None:
+        factory = MockFactory(pin_class=MockPWMPin)
+        settings = Settings(_env_file=None, mock_camera=True, indicator_mode="gpio")
+
+        def simulated_gpio(config: Settings) -> Indicators:
+            return Indicators(config, pin_factory=factory)
+
+        with (
+            patch("edge_node.api.Indicators", side_effect=simulated_gpio),
+            TestClient(create_app(settings)) as client,
+            patch.object(
+                client.app.state.indicators._buzzer,
+                "play",
+                side_effect=OSError("GPIO lost"),
+            ),
+        ):
+            result = client.post("/quality")
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(result.json()["quality"]["accepted"])
+            self.assertFalse(result.json()["indicators"]["available"])
+            health = client.get("/health")
+            self.assertEqual(health.status_code, 503)
+            self.assertTrue(health.json()["camera_available"])
+            self.assertEqual(health.json()["indicators"]["mode"], "gpio")
+            self.assertIn("GPIO lost", health.json()["indicators"]["detail"])
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import cv2
 import fastapi
+import gpiozero
 import numpy as np
 import uvicorn
 from loguru import logger
@@ -20,6 +21,7 @@ from edge_node.config import Settings
 
 REQUIRED_PACKAGES = (
     "fastapi",
+    "gpiozero",
     "loguru",
     "numpy",
     "opencv-python-headless",
@@ -65,7 +67,9 @@ def main() -> int:
     aruco_available = hasattr(cv2, "aruco") and hasattr(cv2.aruco, "ArucoDetector")
     # Exercise the compiled OpenCV/NumPy interface, not just package metadata.
     gray = cv2.cvtColor(np.zeros((8, 8, 3), dtype=np.uint8), cv2.COLOR_BGR2GRAY)
-    imports_ok = bool(fastapi.FastAPI and uvicorn.Config and gray.shape == (8, 8))
+    imports_ok = bool(
+        fastapi.FastAPI and uvicorn.Config and gpiozero.LED and gray.shape == (8, 8)
+    )
     camera_command = shutil.which(settings.camera_command)
     demo_ready: bool | None = None
     demo_error: str | None = None

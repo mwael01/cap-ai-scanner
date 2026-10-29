@@ -2,6 +2,8 @@
 
 import platform
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -20,6 +22,7 @@ from edge_node.camera import (
     create_camera,
 )
 from edge_node.config import Settings
+from edge_node.indicators import Indicators
 from edge_node.quality import assess_quality
 
 
@@ -57,7 +60,20 @@ def system_telemetry() -> dict[str, object]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.3.0")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.indicators = Indicators(settings)
+        try:
+            yield
+        finally:
+            app.state.indicators.close()
+
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.4.0", lifespan=lifespan)
+    # No pin access while constructing the app; outputs open during ASGI startup.
+    app.state.indicators = Indicators(
+        settings.model_copy(update={"indicator_mode": "disabled"})
+    )
     app.state.capture_lock = Lock()
     app.state.last_capture = None
     camera_error: str | None = None
@@ -88,9 +104,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             error = "Camera command is not installed."
         elif camera is None:
             available = False
+        indicators = app.state.indicators.snapshot()
+        online = error is None and (
+            settings.indicator_mode != "gpio" or indicators["available"]
+        )
         return JSONResponse(
             {
-                "status": "online" if error is None else "degraded",
+                "status": "online" if online else "degraded",
                 "camera_mode": "mock" if settings.mock_camera else "rpicam",
                 "camera_available": available,
                 "camera_status": (
@@ -106,9 +126,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "available_samples": samples,
                 "detail": error,
                 "last_capture": app.state.last_capture,
+                "indicators": indicators,
                 **system_telemetry(),
             },
-            status_code=200 if error is None else 503,
+            status_code=200 if online else 503,
             headers={"Cache-Control": "no-store"},
         )
 
@@ -116,6 +137,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         *, preview: bool, sample: str | None, report_only: bool = False
     ) -> Response:
         if camera is None:
+            if not preview:
+                app.state.indicators.show("error", uuid4().hex)
             raise HTTPException(status_code=503, detail=camera_error)
         if not app.state.capture_lock.acquire(blocking=False):
             raise HTTPException(
@@ -125,8 +148,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         try:
             started = perf_counter()
-            image = camera.capture(preview=preview, sample=sample)
             capture_id = uuid4().hex
+            if not preview:
+                app.state.indicators.show("checking", capture_id)
+            image = camera.capture(preview=preview, sample=sample)
             headers = {
                 "Cache-Control": "no-store",
                 "X-Capture-Id": capture_id,
@@ -141,6 +166,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 quality_started = perf_counter()
                 quality = assess_quality(image.jpeg, settings)
                 quality_ms = (perf_counter() - quality_started) * 1000
+                app.state.indicators.show(
+                    "accepted" if quality.accepted else "rejected", capture_id
+                )
                 report = {
                     "capture_id": capture_id,
                     "captured_at": datetime.now(UTC).isoformat(),
@@ -152,6 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "quality_ms": round(quality_ms, 2),
                     "total_ms": round((perf_counter() - started) * 1000, 2),
                     "quality": quality.model_dump(),
+                    "indicators": app.state.indicators.snapshot(),
                 }
                 app.state.last_capture = report
                 logger.bind(**report).info("Image quality pre-check completed")
@@ -176,10 +205,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         headers=headers,
                     )
         except UnknownSampleError as exc:
+            if not preview:
+                app.state.indicators.show("error", capture_id)
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except SampleSelectionError as exc:
+            if not preview:
+                app.state.indicators.show("error", capture_id)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (CameraError, OSError) as exc:
+            if not preview:
+                app.state.indicators.show("error", capture_id)
             logger.warning("Capture failed: {}", exc)
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         finally:

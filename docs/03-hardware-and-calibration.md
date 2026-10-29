@@ -1,5 +1,9 @@
 # Hardware Setup & Sensor Calibration Guide (`03-hardware-and-calibration.md`)
 
+For the green/red acceptance LEDs and passive buzzer, see the
+[indicator wiring guide](12-capture-indicators.md). Software is verified in
+simulated mode; buzzer specifications and physical wiring acceptance are pending.
+
 ## 1. Hardware Bill of Materials (BOM)
 
 | Component | Specification | Role in Prototype |

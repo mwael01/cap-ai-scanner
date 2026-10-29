@@ -64,6 +64,9 @@ source dimensions, `capture_ms`, `quality_ms`, `total_ms`, and the quality objec
 The quality object includes acceptance, machine-readable reasons, guidance,
 marker IDs/missing/duplicates/geometry, metric region, analysis dimensions,
 sharpness, brightness, illumination CV, and thresholds.
+Full-image reports now also include an `indicators` snapshot; the root
+`/health.indicators` gives current LED/buzzer state. See the
+[acceptance feedback guide](12-capture-indicators.md) for wiring, modes, and tests.
 
 Full-image responses and `/quality` include `X-Capture-Id`, `X-Camera-Mode`,
 `X-Demo-Sample` (mock only), `X-Image-Width`, `X-Image-Height`, `X-Edge-Capture-Ms`,

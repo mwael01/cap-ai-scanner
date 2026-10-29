@@ -47,6 +47,12 @@ resizing is needed on the Pi.
 | POST | `/capture?sample=demo-perfect` | Original 2592 × 1944 JPEG when quality passes; 422 JSON with report and guidance when rejected |
 | POST | `/quality?sample=demo-perfect` | Fresh full capture and measured quality report as JSON; 200 even for rejected image quality |
 
+Health and full-image reports also expose acceptance-indicator state. LED and
+passive-buzzer feedback has its own `INDICATOR_MODE`, independent of camera mode;
+the Pi currently uses simulated indicators. See the
+[wiring and feedback guide](12-capture-indicators.md). GPIO driver failure degrades
+health separately from camera availability.
+
 The `sample` query is optional; omitted values use `MOCK_SAMPLE`. Available IDs are
 listed in `/health` (including `demo-blurry`, `demo-missing-marker`, `demo-dark`,
 and `demo-uneven-light`). It selects only catalog entries,

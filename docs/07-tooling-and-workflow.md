@@ -11,6 +11,7 @@ From the repository root:
 ```bash
 make help
 make edge-setup
+make edge-setup-gpio    # Pi only: include native GPIO driver after build prerequisites
 make edge-check
 make edge              # Start the HTTP service using edge/.env
 make edge-mock         # Start the HTTP service with demo images
@@ -61,6 +62,9 @@ mode enabled. `HOST` and `PORT` configure `python -m edge_node`. See the
 [capture guide](09-pi-camera-capture.md) for interfaces and hardware limitations.
 Quality threshold environment variables and their calibration limits are explained
 in the [image quality guide](11-edge-image-quality.md).
+The [indicator guide](12-capture-indicators.md) covers separate feedback modes,
+GPIO wiring, build prerequisites, and `uv`'s optional `gpio` dependency extra.
+Use `edge-setup-gpio` for environment syncs when deploying physical indicators.
 
 For an intentional dependency change:
 

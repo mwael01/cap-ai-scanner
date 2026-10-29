@@ -56,6 +56,26 @@ def verify(url: str) -> dict[str, object]:
         set(CASES) <= {sample["id"] for sample in health["available_samples"]},
         "Phase 4 demo catalog is missing; deploy it and restart the service",
     )
+    indicator_mode = health.get("indicators", {}).get("mode", "disabled")
+    tones_started = health.get("indicators", {}).get("success_tones_started", 0)
+
+    def check_feedback(feedback: dict, accepted: bool, capture_id: str) -> None:
+        if indicator_mode != "mock":
+            return
+        require(feedback["mode"] == "mock", "Feedback mode changed")
+        require(feedback["available"], "Mock feedback is unavailable")
+        require(
+            feedback["state"] == ("accepted" if accepted else "rejected"),
+            "Feedback state disagrees with quality",
+        )
+        require(feedback["green_on"] == accepted, "Incorrect green indicator")
+        require(feedback["red_on"] != accepted, "Incorrect red indicator")
+        require(feedback["capture_id"] == capture_id, "Stale indicator capture ID")
+        require(
+            feedback["success_tones_started"] == tones_started,
+            "Success tone was missed or retriggered by preview/health",
+        )
+
     records = []
     for sample, reasons in CASES.items():
         status, body, headers, round_trip = request("POST", f"/quality?sample={sample}")
@@ -71,6 +91,8 @@ def verify(url: str) -> dict[str, object]:
             report["quality"]["accepted"] == (not reasons), f"{sample}: wrong decision"
         )
         require(report["capture_id"] == headers["x-capture-id"], f"{sample}: wrong ID")
+        tones_started += int(not reasons)
+        check_feedback(report.get("indicators", {}), not reasons, report["capture_id"])
         status, body, headers, capture_trip = request(
             "POST", f"/capture?sample={sample}"
         )
@@ -89,6 +111,7 @@ def verify(url: str) -> dict[str, object]:
                 f"{sample}: no reasons",
             )
         capture_id = headers["x-capture-id"]
+        tones_started += int(not reasons)
         status, body, _, _ = request("GET", f"/preview?sample={sample}")
         require(status == 200, f"{sample}: preview unavailable after capture")
         require(
@@ -99,12 +122,14 @@ def verify(url: str) -> dict[str, object]:
             f"{sample}: wrong preview bytes",
         )
         status, body, _, _ = request("GET", "/health")
-        latest = json.loads(body)["last_capture"]
+        health = json.loads(body)
+        latest = health["last_capture"]
         require(status == 200, f"{sample}: quality rejection degraded service health")
         require(latest["capture_id"] == capture_id, f"{sample}: stale health report")
         require(
             latest["quality"]["reasons"] == reasons, f"{sample}: stale measurements"
         )
+        check_feedback(health.get("indicators", {}), not reasons, capture_id)
         records.append(
             {
                 "sample": sample,
@@ -118,6 +143,7 @@ def verify(url: str) -> dict[str, object]:
         "verified_at": datetime.now(UTC).isoformat(),
         "url": url,
         "status": "pass",
+        "indicator_mode": indicator_mode,
         "quality_ms_mean": round(statistics.mean(durations), 2),
         "quality_ms_max": max(durations),
         "cases": records,

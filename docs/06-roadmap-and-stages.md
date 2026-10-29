@@ -13,6 +13,7 @@ confirmation before starting the next phase; do not push commits unless requeste
 | 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software tested; physical acceptance deferred by user while the camera fault remains unresolved |
 | 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; user authorized Phase 4 |
 | 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, lighting checks, `/quality`, response telemetry | Blur and missing markers produce corresponding measurable changes | Passed in mock mode on laptop and Pi; 35 tests and seven LAN demo cases; awaiting confirmation before Phase 5 |
+| 4 extension. Acceptance indicators | Green/red LEDs, passive-buzzer success chirp, explicit simulated/hardware modes | Correct result feedback, tone cancellation, and physical LED/sound observation | User authorized; software and 47 tests pass on laptop/Pi in simulated mode; physical wiring/acceptance pending buzzer specifications |
 | 5. Reliable operation | Broader recovery and load tests, deployment refinement | Repeated captures and recovery tests pass | Basic systemd startup, capture deadline, busy response, and logs delivered with Phases 2–3; remaining hardening planned |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
@@ -21,6 +22,9 @@ troubleshooting during these phases. The user subsequently authorized Phase 4.
 See [the quality verification record](11-edge-image-quality.md). Wait for
 confirmation before Phase 5. Synthetic images establish integration behavior,
 not optical calibration or model accuracy.
+The user also requested physical acceptance indicators and confirmed a passive
+buzzer. See [the indicator guide](12-capture-indicators.md). This extension does
+not complete the deferred physical camera gate or start Phase 5 hardening.
 
 ## Later integration milestones
 

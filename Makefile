@@ -1,10 +1,11 @@
 UV ?= uv
 EDGE_URL ?= http://localhost:8001
 
-.PHONY: help edge-setup edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality demo-images check test
+.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality demo-images check test
 
 help:
 	@echo "make edge-setup     Install locked edge dependencies and development tools"
+	@echo "make edge-setup-gpio  Also install the native GPIO driver (Pi, build prerequisites needed)"
 	@echo "make edge-check     Check imports, configuration, and dependency isolation"
 	@echo "make edge-check-pi  Also require installed Raspberry Pi camera tooling"
 	@echo "make edge           Start the HTTP service using edge/.env"
@@ -19,6 +20,9 @@ help:
 
 edge-setup:
 	cd edge && $(UV) sync --locked
+
+edge-setup-gpio:
+	cd edge && $(UV) sync --locked --extra gpio
 
 edge-check:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.check
