@@ -1,9 +1,9 @@
 # Hardware Setup & Sensor Calibration Guide (`03-hardware-and-calibration.md`)
 
-For the green/red acceptance LEDs and passive buzzer, see the
+For the green/red acceptance LEDs and TMB12A05 active buzzer, see the
 [indicator wiring guide](12-capture-indicators.md). The user confirmed physical
-LED operation on BCM24/25. The unmarked buzzer on BCM23 remains disabled until its
-electrical requirements and drive circuit are established.
+LED operation on BCM24/25; indicators now pulse and return to off. The TMB12A05 on
+BCM23 requires a transistor driver for its published current budget and remains disabled.
 
 ## 1. Hardware Bill of Materials (BOM)
 

@@ -276,10 +276,13 @@ class DemoApiTests(unittest.TestCase):
         self.assertEqual(feedback["state"], "rejected")
         self.assertFalse(feedback["green_on"])
         self.assertTrue(feedback["red_on"])
-        self.assertFalse(feedback["tone_playing"])
+        self.assertTrue(feedback["tone_playing"])
+        self.assertEqual(feedback["failure_tones_started"], 1)
         self.assertEqual(feedback["success_tones_started"], 1)
 
-    def test_capture_error_is_silent_red_and_next_success_recovers(self) -> None:
+    def test_capture_error_uses_failure_feedback_and_next_success_recovers(
+        self,
+    ) -> None:
         with patch(
             "edge_node.api.assess_quality", side_effect=CameraError("bad pixels")
         ):
@@ -287,7 +290,7 @@ class DemoApiTests(unittest.TestCase):
         feedback = self.client.get("/health").json()["indicators"]
         self.assertEqual(feedback["state"], "error")
         self.assertTrue(feedback["red_on"])
-        self.assertFalse(feedback["tone_playing"])
+        self.assertEqual(feedback["failure_tones_started"], 1)
         accepted = self.client.post("/quality").json()
         self.assertEqual(accepted["indicators"]["state"], "accepted")
         self.assertEqual(accepted["indicators"]["success_tones_started"], 1)
@@ -306,7 +309,7 @@ class DemoApiTests(unittest.TestCase):
             TestClient(create_app(settings)) as client,
             patch.object(
                 client.app.state.indicators._buzzer,
-                "play",
+                "on",
                 side_effect=OSError("GPIO lost"),
             ),
         ):
@@ -343,6 +346,22 @@ class DemoApiTests(unittest.TestCase):
                     feedback["pins_bcm"], {"green_led": 24, "red_led": 25, "buzzer": 23}
                 )
             self.assertEqual(client.get("/health").status_code, 200)
+
+    def test_feedback_expires_while_the_last_scan_result_remains_available(
+        self,
+    ) -> None:
+        for sample, state in (("demo-perfect", "accepted"), ("demo-dark", "rejected")):
+            response = self.client.post("/quality", params={"sample": sample})
+            capture_id = response.json()["capture_id"]
+            Event().wait(0.60)
+            data = self.client.get("/health").json()
+            feedback = data["indicators"]
+            self.assertFalse(feedback["feedback_active"])
+            self.assertFalse(feedback["green_on"])
+            self.assertFalse(feedback["red_on"])
+            self.assertFalse(feedback["tone_playing"])
+            self.assertEqual(feedback["state"], state)
+            self.assertEqual(data["last_capture"]["capture_id"], capture_id)
 
 
 if __name__ == "__main__":

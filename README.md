@@ -20,9 +20,10 @@ has been restored after reimaging, and the demo service is verified to start on 
 Phase 4 adds measured sharpness, corner-marker, and lighting checks, quality
 rejection responses, and seven demo cases verified on the laptop and Pi. Physical
 camera calibration and grading accuracy remain unverified.
-Capture feedback now supports green/red LEDs and a passive-buzzer success chirp.
-The Pi drives real acceptance LEDs on BCM24 (green) and BCM25 (red), confirmed by
-the user. The unmarked buzzer on BCM23 is disabled pending electrical identification.
+Capture feedback uses a brief green pulse for acceptance and two red pulses for
+failure, with synchronized beep patterns supported. Both LEDs switch off afterward.
+The Pi drives real LEDs on BCM24/25. The identified TMB12A05 active buzzer on BCM23
+is disabled until its transistor driver is connected.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)

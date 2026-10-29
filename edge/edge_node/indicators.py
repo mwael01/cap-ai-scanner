@@ -1,4 +1,4 @@
-"""Two LEDs and a cancellable passive-buzzer chirp, with explicit mock mode."""
+"""Brief synchronized LED/buzzer feedback with explicit mock and hardware modes."""
 
 from __future__ import annotations
 
@@ -14,14 +14,15 @@ if TYPE_CHECKING:
     from gpiozero.pins import Factory
 
 FeedbackState = Literal["idle", "checking", "accepted", "rejected", "error"]
-SUCCESS_NOTES = (("C5", 0.08), ("E5", 0.12))
+# LED and buzzer share the same phase clock. Both go off when the pattern ends.
+SUCCESS_PATTERN = ((True, 0.25),)
+FAILURE_PATTERN = ((True, 0.15), (False, 0.12), (True, 0.15))
 
 
 class Indicators:
-    """Serialize GPIO changes and cancel stale sounds without delaying capture.
+    """Cancel old pulses without delaying captures; retain the last result in JSON.
 
-    Snapshots describe commanded outputs, not sensed LED light or audible sound.
-    GPIO Zero's mock PWM pins exercise the same device API without touching GPIO.
+    Snapshots describe commanded outputs, not sensed light or audible sound.
     """
 
     def __init__(
@@ -29,6 +30,7 @@ class Indicators:
     ) -> None:
         self.mode = settings.indicator_mode
         self._buzzer_enabled = settings.buzzer_enabled
+        self._buzzer_type = settings.buzzer_type
         self._pins = {
             "green_led": settings.green_led_pin,
             "red_led": settings.red_led_pin,
@@ -43,12 +45,15 @@ class Indicators:
         self._capture_id: str | None = None
         self._detail: str | None = None
         self._tone: str | None = None
+        self._pulse_on = False
+        self._feedback_active = False
         self._success_tones_started = 0
+        self._failure_tones_started = 0
         self._resources: list[Device | Factory] = []
         if self.mode == "disabled":
             return
         try:
-            from gpiozero import LED, TonalBuzzer
+            from gpiozero import LED, Buzzer, TonalBuzzer
 
             if pin_factory is None:
                 if self.mode == "mock":
@@ -65,20 +70,37 @@ class Indicators:
             self._red = LED(settings.red_led_pin, pin_factory=pin_factory)
             self._resources.append(self._red)
             if self._buzzer_enabled:
-                self._buzzer = TonalBuzzer(settings.buzzer_pin, pin_factory=pin_factory)
+                device = Buzzer if self._buzzer_type == "active" else TonalBuzzer
+                self._buzzer = device(settings.buzzer_pin, pin_factory=pin_factory)
                 self._resources.append(self._buzzer)
             self._available = True
         except Exception as exc:
             self._fail(exc)
 
-    def _cancel_tone(self) -> None:
+    def _stop_buzzer(self) -> None:
+        if self._buzzer_enabled:
+            if self._buzzer_type == "active":
+                self._buzzer.off()
+            else:
+                self._buzzer.stop()
+        self._tone = None
+
+    def _all_off(self) -> None:
+        self._pulse_on = False
+        self._green.off()
+        self._red.off()
+        self._stop_buzzer()
+
+    def _cancel_feedback(self) -> None:
         self._generation += 1
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        self._feedback_active = False
+        self._pulse_on = False
         self._tone = None
-        if self._available and self._buzzer_enabled:
-            self._buzzer.stop()
+        if self._available:
+            self._all_off()
 
     def _close_outputs(self) -> None:
         if not self._resources:
@@ -87,7 +109,10 @@ class Indicators:
             device = getattr(self, name, None)
             if device is not None:
                 try:
-                    device.stop() if name == "_buzzer" else device.off()
+                    if name == "_buzzer" and self._buzzer_type == "passive":
+                        device.stop()
+                    else:
+                        device.off()
                 except Exception as exc:
                     logger.warning("Could not turn off indicator {}: {}", name, exc)
         for resource in reversed(self._resources):
@@ -104,31 +129,41 @@ class Indicators:
             self._timer = None
         self._available = False
         self._tone = None
+        self._pulse_on = False
+        self._feedback_active = False
         self._state = "unavailable"
         self._detail = str(exc)
         self._close_outputs()
         logger.error("Indicator outputs unavailable: {}", exc)
 
-    def _play_note(self, generation: int, index: int) -> None:
-        """Timer callbacks recheck generation under the lock before touching pins."""
+    def _advance(self, generation: int, index: int) -> None:
+        """Callbacks recheck generation under the lock before changing outputs."""
         with self._lock:
-            if (
-                self._closed
-                or not self._available
-                or not self._buzzer_enabled
-                or generation != self._generation
-            ):
+            if self._closed or not self._available or generation != self._generation:
                 return
             try:
-                if index == len(SUCCESS_NOTES):
-                    self._buzzer.stop()
-                    self._tone = None
+                pattern = (
+                    SUCCESS_PATTERN if self._state == "accepted" else FAILURE_PATTERN
+                )
+                self._all_off()
+                if index == len(pattern):
+                    self._feedback_active = False
                     self._timer = None
                     return
-                note, duration = SUCCESS_NOTES[index]
-                self._buzzer.play(note)
-                self._tone = note
-                self._timer = Timer(duration, self._play_note, (generation, index + 1))
+                on, duration = pattern[index]
+                self._pulse_on = on
+                self._feedback_active = True
+                if on:
+                    led = self._green if self._state == "accepted" else self._red
+                    led.on()
+                    if self._buzzer_enabled:
+                        if self._buzzer_type == "active":
+                            self._buzzer.on()
+                            self._tone = "beep"
+                        else:
+                            self._tone = "C5" if self._state == "accepted" else "G4"
+                            self._buzzer.play(self._tone)
+                self._timer = Timer(duration, self._advance, (generation, index + 1))
                 self._timer.daemon = True
                 self._timer.start()
             except Exception as exc:
@@ -139,20 +174,16 @@ class Indicators:
             if self._closed or not self._available:
                 return
             try:
-                self._cancel_tone()
-                # Turn off the previous result before setting the next one.
-                self._green.off()
-                self._red.off()
-                if state == "accepted":
-                    self._green.on()
-                elif state in ("rejected", "error"):
-                    self._red.on()
+                self._cancel_feedback()
                 self._state = state
                 self._capture_id = capture_id
-                if state == "accepted" and self._buzzer_enabled:
-                    self._play_note(self._generation, 0)
-                    if self._available:
-                        self._success_tones_started += 1
+                if state in ("accepted", "rejected", "error"):
+                    self._advance(self._generation, 0)
+                    if self._available and self._buzzer_enabled:
+                        if state == "accepted":
+                            self._success_tones_started += 1
+                        else:
+                            self._failure_tones_started += 1
             except Exception as exc:
                 self._fail(exc)
 
@@ -162,11 +193,18 @@ class Indicators:
                 "mode": self.mode,
                 "available": self._available and not self._closed,
                 "state": self._state,
-                "green_on": self._available and self._state == "accepted",
-                "red_on": self._available and self._state in ("rejected", "error"),
+                "feedback_active": self._feedback_active,
+                "green_on": self._available
+                and self._pulse_on
+                and self._state == "accepted",
+                "red_on": self._available
+                and self._pulse_on
+                and self._state in ("rejected", "error"),
                 "tone_playing": self._tone is not None,
                 "buzzer_enabled": self._buzzer_enabled,
+                "buzzer_type": self._buzzer_type,
                 "success_tones_started": self._success_tones_started,
+                "failure_tones_started": self._failure_tones_started,
                 "capture_id": self._capture_id,
                 "pins_bcm": self._pins.copy(),
                 "detail": self._detail,
@@ -178,11 +216,13 @@ class Indicators:
                 return
             self._closed = True
             try:
-                self._cancel_tone()
+                self._cancel_feedback()
             except Exception as exc:
-                logger.warning("Could not silence buzzer during shutdown: {}", exc)
+                logger.warning("Could not stop feedback during shutdown: {}", exc)
             finally:
                 self._available = False
                 self._tone = None
+                self._pulse_on = False
+                self._feedback_active = False
                 self._state = "closed"
                 self._close_outputs()

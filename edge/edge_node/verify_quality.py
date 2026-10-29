@@ -6,6 +6,7 @@ import statistics
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -58,6 +59,7 @@ def verify(url: str) -> dict[str, object]:
     )
     indicator_mode = health.get("indicators", {}).get("mode", "disabled")
     tones_started = health.get("indicators", {}).get("success_tones_started", 0)
+    failure_tones = health.get("indicators", {}).get("failure_tones_started", 0)
     buzzer_enabled = health.get("indicators", {}).get("buzzer_enabled", True)
 
     def check_feedback(feedback: dict, accepted: bool, capture_id: str) -> None:
@@ -75,12 +77,24 @@ def verify(url: str) -> dict[str, object]:
             feedback["state"] == ("accepted" if accepted else "rejected"),
             "Feedback state disagrees with quality",
         )
-        require(feedback["green_on"] == accepted, "Incorrect green indicator")
-        require(feedback["red_on"] != accepted, "Incorrect red indicator")
+        green, red = feedback["green_on"], feedback["red_on"]
+        require(not (green and red), "Both LEDs were enabled together")
+        require(not green or accepted, "Green lit for a rejected image")
+        require(not red or not accepted, "Red lit for an accepted image")
+        if not feedback["feedback_active"]:
+            require(not green and not red, "LED remained on after feedback ended")
+        require(
+            feedback["tone_playing"] == (buzzer_enabled and (green or red)),
+            "Buzzer and LED phases disagree",
+        )
         require(feedback["capture_id"] == capture_id, "Stale indicator capture ID")
         require(
             feedback["success_tones_started"] == tones_started,
             "Success tone was missed or retriggered by preview/health",
+        )
+        require(
+            feedback["failure_tones_started"] == failure_tones,
+            "Wrong failure tone count",
         )
 
     records = []
@@ -99,6 +113,7 @@ def verify(url: str) -> dict[str, object]:
         )
         require(report["capture_id"] == headers["x-capture-id"], f"{sample}: wrong ID")
         tones_started += int(not reasons and buzzer_enabled)
+        failure_tones += int(bool(reasons) and buzzer_enabled)
         check_feedback(report.get("indicators", {}), not reasons, report["capture_id"])
         status, body, headers, capture_trip = request(
             "POST", f"/capture?sample={sample}"
@@ -119,6 +134,7 @@ def verify(url: str) -> dict[str, object]:
             )
         capture_id = headers["x-capture-id"]
         tones_started += int(not reasons and buzzer_enabled)
+        failure_tones += int(bool(reasons) and buzzer_enabled)
         status, body, _, _ = request("GET", f"/preview?sample={sample}")
         require(status == 200, f"{sample}: preview unavailable after capture")
         require(
@@ -137,12 +153,24 @@ def verify(url: str) -> dict[str, object]:
             latest["quality"]["reasons"] == reasons, f"{sample}: stale measurements"
         )
         check_feedback(health.get("indicators", {}), not reasons, capture_id)
+        if indicator_mode in ("mock", "gpio"):
+            deadline = perf_counter() + 2
+            while health["indicators"]["feedback_active"] and perf_counter() < deadline:
+                Event().wait(0.025)
+                status, body, _, _ = request("GET", "/health")
+                require(status == 200, f"{sample}: health failed during feedback")
+                health = json.loads(body)
+            settled = health["indicators"]
+            check_feedback(settled, not reasons, capture_id)
+            require(not settled["feedback_active"], f"{sample}: feedback never stopped")
+            require(not settled["green_on"] and not settled["red_on"], "LED stayed on")
         records.append(
             {
                 "sample": sample,
                 "report": report,
                 "quality_round_trip_ms": round_trip,
                 "capture_round_trip_ms": capture_trip,
+                "settled_indicators": health.get("indicators"),
             }
         )
     durations = [item["report"]["quality_ms"] for item in records]
@@ -151,6 +179,7 @@ def verify(url: str) -> dict[str, object]:
         "url": url,
         "status": "pass",
         "indicator_mode": indicator_mode,
+        "buzzer_enabled": buzzer_enabled,
         "quality_ms_mean": round(statistics.mean(durations), 2),
         "quality_ms_max": max(durations),
         "cases": records,

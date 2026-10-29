@@ -69,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             app.state.indicators.close()
 
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.5.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})

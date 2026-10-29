@@ -48,10 +48,12 @@ resizing is needed on the Pi.
 | POST | `/quality?sample=demo-perfect` | Fresh full capture and measured quality report as JSON; 200 even for rejected image quality |
 
 Health and full-image reports also expose acceptance-indicator state. LED and
-passive-buzzer feedback has its own `INDICATOR_MODE`, independent of camera mode;
+buzzer feedback has its own `INDICATOR_MODE`, independent of camera mode;
 the Pi currently drives real LEDs with the buzzer explicitly disabled. See the
 [wiring and feedback guide](12-capture-indicators.md). GPIO driver failure degrades
 health separately from camera availability.
+Feedback is brief and returns to all-off. The latest result `state` remains in
+telemetry; use `feedback_active` and output flags to read the current physical commands.
 
 The `sample` query is optional; omitted values use `MOCK_SAMPLE`. Available IDs are
 listed in `/health` (including `demo-blurry`, `demo-missing-marker`, `demo-dark`,
