@@ -18,6 +18,7 @@ make demo-images       # Regenerate synthetic JPEGs on the laptop
 make edge-capture       # On the Pi: one full-resolution JPEG
 make edge-preview       # On the Pi: one 640x480 preview JPEG
 make edge-capture-test  # On the Pi: ten consecutive full-resolution captures
+make edge-verify-quality EDGE_URL=http://192.168.0.144:8001
 make check
 make test
 ```
@@ -26,7 +27,14 @@ make test
 non-mutating format check, and the environment smoke check. `make test` runs the
 environment check and camera subprocess/filesystem tests using standard-library
 `unittest`, plus HTTP/demo integration tests using FastAPI's TestClient. It does
-not access camera hardware. The test-only HTTP client is `httpx2`, as preferred by
+not access camera hardware. Tests also measure blur, lighting, marker identity and
+layout, rejection/recovery, and HTTP quality telemetry on synthetic images.
+`make edge-verify-quality` requires a running mock HTTP service and verifies all
+seven samples, JPEG bytes, quality decisions, previews, and health updates. It
+refuses physical mode and writes a report under ignored `edge/data/`. Run it from
+the laptop with `EDGE_URL` set to the Pi's address. It assumes default thresholds
+and no concurrent captures during verification.
+The test-only HTTP client is `httpx2`, as preferred by
 the installed Starlette version; runtime edge dependencies remain unchanged.
 Run setup first because verification uses `--no-sync` to avoid hidden installations.
 
@@ -51,6 +59,8 @@ selects disk-backed demo JPEGs. The reimaged Pi uses a private `edge/.env` with 
 mode enabled. `HOST` and `PORT` configure `python -m edge_node`. See the
 [HTTP/demo guide](10-edge-service-and-demo-mode.md) and the historical
 [capture guide](09-pi-camera-capture.md) for interfaces and hardware limitations.
+Quality threshold environment variables and their calibration limits are explained
+in the [image quality guide](11-edge-image-quality.md).
 
 For an intentional dependency change:
 

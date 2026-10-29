@@ -18,6 +18,30 @@
       "label": "Rotated and dimmed sheet (synthetic)",
       "capture": "demo-skewed.jpg",
       "preview": "demo-skewed-preview.jpg"
+    },
+    {
+      "id": "demo-blurry",
+      "label": "Out-of-focus sheet (synthetic)",
+      "capture": "demo-blurry.jpg",
+      "preview": "demo-blurry-preview.jpg"
+    },
+    {
+      "id": "demo-missing-marker",
+      "label": "Covered corner marker (synthetic)",
+      "capture": "demo-missing-marker.jpg",
+      "preview": "demo-missing-marker-preview.jpg"
+    },
+    {
+      "id": "demo-dark",
+      "label": "Insufficient light (synthetic)",
+      "capture": "demo-dark.jpg",
+      "preview": "demo-dark-preview.jpg"
+    },
+    {
+      "id": "demo-uneven-light",
+      "label": "Broad lighting gradient (synthetic)",
+      "capture": "demo-uneven-light.jpg",
+      "preview": "demo-uneven-light-preview.jpg"
     }
   ]
 }

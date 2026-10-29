@@ -4,7 +4,9 @@ import json
 import shutil
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import cv2
@@ -14,6 +16,7 @@ from fastapi.testclient import TestClient
 from edge_node.api import create_app
 from edge_node.camera import CameraError, MockCamera, RpicamCamera, create_camera
 from edge_node.config import EDGE_ROOT, Settings
+from edge_node.quality import assess_quality
 
 
 class DemoApiTests(unittest.TestCase):
@@ -34,8 +37,9 @@ class DemoApiTests(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["camera_mode"], "mock")
         self.assertTrue(data["camera_available"])
-        self.assertEqual(len(data["available_samples"]), 3)
+        self.assertEqual(len(data["available_samples"]), 7)
         self.assertEqual(data["default_sample"], "demo-perfect")
+        self.assertIsNone(data["last_capture"])
 
     def test_capture_and_preview_decode_at_required_sizes(self) -> None:
         for method, path, size in (
@@ -150,6 +154,101 @@ class DemoApiTests(unittest.TestCase):
             self.assertEqual(
                 client.post("/capture?sample=demo-perfect").status_code, 400
             )
+
+    def test_rejection_returns_measurements_and_preview_stays_available(self) -> None:
+        for sample, reason in (
+            ("demo-blurry", "blurry"),
+            ("demo-missing-marker", "missing_markers"),
+            ("demo-dark", "too_dark"),
+            ("demo-uneven-light", "uneven_lighting"),
+        ):
+            with self.subTest(sample=sample):
+                response = self.client.post("/capture", params={"sample": sample})
+                self.assertEqual(response.status_code, 422)
+                data = response.json()
+                self.assertFalse(data["quality"]["accepted"])
+                self.assertIn(reason, data["quality"]["reasons"])
+                self.assertTrue(data["quality"]["guidance"])
+                self.assertEqual(response.headers["x-quality-accepted"], "false")
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                preview = self.client.get("/preview", params={"sample": sample})
+                self.assertEqual(preview.status_code, 200)
+                self.assertEqual(preview.headers["content-type"], "image/jpeg")
+                self.assertNotIn("x-quality-accepted", preview.headers)
+        self.assertEqual(self.client.post("/capture").status_code, 200)
+
+    def test_report_and_health_follow_the_latest_measured_input(self) -> None:
+        ids = []
+        for sample, accepted in (("demo-dark", False), ("demo-perfect", True)):
+            response = self.client.post("/quality", params={"sample": sample})
+            self.assertEqual(response.status_code, 200)
+            report = response.json()
+            self.assertEqual(report["quality"]["accepted"], accepted)
+            self.assertEqual(report["demo_sample"], sample)
+            self.assertEqual(report["camera_mode"], "mock")
+            self.assertEqual(report["capture_id"], response.headers["x-capture-id"])
+            self.assertEqual((report["width"], report["height"]), (2592, 1944))
+            self.assertGreaterEqual(report["capture_ms"], 0)
+            self.assertGreater(report["quality_ms"], 0)
+            self.assertGreaterEqual(report["total_ms"], report["quality_ms"])
+            health = self.client.get("/health")
+            self.assertEqual(health.status_code, 200)  # Poor paper is not an outage.
+            self.assertEqual(health.json()["last_capture"], report)
+            ids.append(report["capture_id"])
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_accepted_capture_preserves_source_bytes_and_correlates_report(
+        self,
+    ) -> None:
+        response = self.client.post("/capture?sample=demo-skewed")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.content, (EDGE_ROOT / "demo_images/demo-skewed.jpg").read_bytes()
+        )
+        self.assertEqual(response.headers["x-quality-accepted"], "true")
+        self.assertEqual(response.headers["x-marker-ids"], "0,1,2,3")
+        self.assertGreater(float(response.headers["x-brightness"]), 100)
+        self.assertLessEqual(float(response.headers["x-illumination-cv"]), 0.10)
+        report = self.client.get("/health").json()["last_capture"]
+        self.assertEqual(report["capture_id"], response.headers["x-capture-id"])
+        self.assertEqual(
+            str(report["quality_ms"]), response.headers["x-edge-quality-ms"]
+        )
+
+    def test_quality_error_releases_lock_without_publishing_a_false_report(
+        self,
+    ) -> None:
+        with patch(
+            "edge_node.api.assess_quality", side_effect=CameraError("bad pixels")
+        ):
+            response = self.client.post("/quality")
+        self.assertEqual(response.status_code, 503)
+        self.assertIsNone(self.client.get("/health").json()["last_capture"])
+        self.assertEqual(self.client.post("/quality").status_code, 200)
+
+    def test_lock_covers_quality_processing_and_health_remains_responsive(self) -> None:
+        entered, release = Event(), Event()
+
+        def delayed_assessment(jpeg: bytes, settings: Settings):
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("Test did not release the quality worker")
+            return assess_quality(jpeg, settings)
+
+        with (
+            patch("edge_node.api.assess_quality", side_effect=delayed_assessment),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            request = pool.submit(self.client.post, "/quality")
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(self.client.get("/health").status_code, 200)
+                response = self.client.post("/capture")
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.headers["retry-after"], "1")
+            finally:
+                release.set()
+            self.assertEqual(request.result(timeout=5).status_code, 200)
 
 
 if __name__ == "__main__":

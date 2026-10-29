@@ -11,14 +11,16 @@ confirmation before starting the next phase; do not push commits unless requeste
 | --- | --- | --- | --- |
 | 1. Reproducible environment | Independent `edge/` project, `uv.lock`, example configuration, task commands, setup documentation | Locked installation and environment checks pass on the laptop and Pi; no heavy ML dependencies | Passed; user confirmed |
 | 2. Camera capture | `rpicam-still` wrapper, full-resolution JPEG capture, preview, capture timing | Ten consecutive 2592 × 1944 captures succeed; downloaded samples are readable | Software tested; physical acceptance deferred by user while the camera fault remains unresolved |
-| 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; awaiting user confirmation before Phase 4 |
-| 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, response telemetry | Blur and missing markers produce corresponding measurable changes | Planned |
+| 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; user authorized Phase 4 |
+| 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, lighting checks, `/quality`, response telemetry | Blur and missing markers produce corresponding measurable changes | Passed in mock mode on laptop and Pi; 35 tests and seven LAN demo cases; awaiting confirmation before Phase 5 |
 | 5. Reliable operation | Broader recovery and load tests, deployment refinement | Repeated captures and recovery tests pass | Basic systemd startup, capture deadline, busy response, and logs delivered with Phases 2–3; remaining hardening planned |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
 Restore the edge environment and configure mock mode; do not resume physical camera
-troubleshooting during this phase. Wait for confirmation before Phase 4. Synthetic
-images establish integration behavior, not optical calibration or model accuracy.
+troubleshooting during these phases. The user subsequently authorized Phase 4.
+See [the quality verification record](11-edge-image-quality.md). Wait for
+confirmation before Phase 5. Synthetic images establish integration behavior,
+not optical calibration or model accuracy.
 
 ## Later integration milestones
 

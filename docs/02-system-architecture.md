@@ -1,9 +1,11 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
 > The edge `/health`, `/preview`, and `/capture` endpoints are implemented, including
-> explicit mock-camera mode. The laptop backend, grading pipeline, and database
+> explicit mock-camera mode and Phase 4 quality gating with `/quality`. The laptop backend, grading pipeline, and database
 > below remain target architecture. See [the edge service guide](10-edge-service-and-demo-mode.md)
 > and [the current phase roadmap](06-roadmap-and-stages.md) for runnable functionality.
+> The [quality guide](11-edge-image-quality.md) records provisional thresholds and
+> measured demo results; these do not establish physical camera calibration.
 
 ## 1. Architectural Overview
 
@@ -37,34 +39,42 @@ sequenceDiagram
 ### 2.1 Responsibilities
 1. **Sensor Control:** Interfaces with the **OV5647 5MP Camera Module** via CSI ribbon cable using `Picamera2` (or `rpicam-still` / `libcamera-still`) in full-resolution $2592 \times 1944$ still capture mode.
 2. **Edge Pre-Validation (Sensing & Measurement):**
-   - **Focus Measurement:** Converts frame to grayscale and calculates the variance of the Laplacian ($\text{Var}(\nabla^2 I)$) to quantify optical sharpness.
-   - **Illumination Measurement:** Computes mean luminance ($\mu_Y$) and spatial uniformity ($1 - \sigma_Y / \mu_Y$) across a $4 \times 4$ grid.
+   - **Focus Measurement:** Decodes at 1296 × 972 grayscale and calculates Laplacian variance within the inset page polygon, excluding the tabletop and markers. If no valid page is found, reports central-frame sharpness with a fallback label and rejects the image.
+   - **Illumination Measurement:** Estimates paper brightness from nine background patches in a 3 × 3 grid. Reports mean brightness and coefficient of variation; this is a preview of lighting quality, with physical gray-card calibration deferred.
    - **Fiducial Check:** Runs `cv2.aruco.ArucoDetector` (`DICT_4X4_50`) to verify whether corners `0, 1, 2, 3` are visible in the frame.
 3. **Wireless IoT Transmission:** Serves a lightweight FastAPI/Uvicorn HTTP micro-service over the local Wi-Fi network (port `8001`).
 
 ### 2.2 Edge API Endpoints (`http://<pi-ip>:8001`)
 
 #### `GET /health`
-Returns node status, camera availability, CPU temperature, and RAM usage.
+Returns node status, camera availability, CPU temperature, RAM usage, and the latest
+completed full-image quality report (`last_capture`, initially null).
 ```json
 {
   "status": "online",
   "device": "Raspberry Pi 3 Model B+",
-  "camera_mode": "picamera2_5mp",
+  "camera_mode": "mock",
   "ram_used_mb": 218.4,
   "cpu_temp_c": 48.2
 }
 ```
 
 #### `GET /preview`
-Captures a fast low-resolution ($640 \times 480$) frame with ArUco detection status for live paper alignment on the dashboard.
+Returns an unchecked $640 \times 480$ JPEG for visual alignment, including for rejected
+demo sheets. Does not run quality checks or overwrite `last_capture`.
 
 #### `POST /capture`
-Captures a full $2592 \times 1944$ JPEG image (`quality=95`) and returns multipart or base64 image + edge telemetry headers:
-- `X-Edge-Capture-Ms`: `420.5`
-- `X-Edge-Focus-Score`: `164.8`
-- `X-Edge-Illumination-Uniformity`: `94.2`
-- `X-Edge-Aruco-Count`: `4`
+Captures a full $2592 \times 1944$ JPEG (`quality=95`) and runs pre-checks. Returns
+the unchanged JPEG when accepted, or 422 JSON containing measurements, reasons,
+and guidance when rejected. Headers report capture ID, camera mode, capture/quality/
+total milliseconds, sharpness, marker IDs, and available lighting measurements.
+See the [implemented HTTP contract](10-edge-service-and-demo-mode.md) for names.
+
+#### `POST /quality`
+Acquires a fresh full-size image through the same provider and returns a JSON report
+without transferring the JPEG. HTTP 200 means measurement succeeded; inspect
+`quality.accepted` for image acceptance. Camera/decode failure and busy status are
+503. Processing is serialized with preview/capture to bound Pi memory usage.
 
 ---
 

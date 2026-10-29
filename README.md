@@ -17,11 +17,15 @@ check. Phase 2 adds a camera capture/preview CLI and timing; physical-camera
 acceptance remains pending. Phase 3 adds `/health`, `/preview`, and `/capture`, plus
 explicit demo-image mode so development can continue without the camera. The Pi
 has been restored after reimaging, and the demo service is verified to start on boot.
+Phase 4 adds measured sharpness, corner-marker, and lighting checks, quality
+rejection responses, and seven demo cases verified on the laptop and Pi. Physical
+camera calibration and grading accuracy remain unverified.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
 - [Camera capture and preview](docs/09-pi-camera-capture.md)
 - [Edge HTTP service and demo mode](docs/10-edge-service-and-demo-mode.md)
+- [Image quality checks and verification](docs/11-edge-image-quality.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.
@@ -131,7 +135,8 @@ cap-ai-scanner/
 │   ├── 07-tooling-and-workflow.md     # Implemented uv commands and planned tooling
 │   ├── 08-pi-setup.md                 # Verified hardware, setup, and Phase 1 acceptance results
 │   ├── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
-│   └── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
+│   ├── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
+│   └── 11-edge-image-quality.md        # Quality metrics, rejection cases, and Pi measurements
 ├── edge/                              # Camera CLI, demo JPEGs, HTTP service, and boot unit
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard

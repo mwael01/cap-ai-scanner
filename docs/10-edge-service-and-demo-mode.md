@@ -11,8 +11,10 @@ not reapplied to the fresh image.
 
 The edge HTTP service can use either the physical `rpicam-still` provider or an
 explicit disk-backed mock provider. The Pi is configured with `MOCK_CAMERA=true`.
-Three synthetic sheets are bundled; each has a 2592 × 1944 capture and a precomputed
-640 × 480 preview. Real mode never silently falls back to demo images.
+Seven synthetic sheets are now bundled (three base sheets plus four Phase 4 quality
+cases); each has a 2592 × 1944 capture and a precomputed 640 × 480 preview. Real mode
+never silently falls back to demo images. Phase 4's checks, provisional thresholds,
+and measurements are documented in the [quality guide](11-edge-image-quality.md).
 
 ## Run locally
 
@@ -40,12 +42,14 @@ resizing is needed on the Pi.
 
 | Method | Endpoint | Response |
 | --- | --- | --- |
-| GET | `/health` | JSON with service status, camera mode/availability, default and available samples, device, RAM use, and CPU temperature |
+| GET | `/health` | JSON with service status, camera mode/availability, samples, device telemetry, and latest completed quality report |
 | GET | `/preview?sample=demo-perfect` | 640 × 480 JPEG |
-| POST | `/capture?sample=demo-perfect` | 2592 × 1944 JPEG |
+| POST | `/capture?sample=demo-perfect` | Original 2592 × 1944 JPEG when quality passes; 422 JSON with report and guidance when rejected |
+| POST | `/quality?sample=demo-perfect` | Fresh full capture and measured quality report as JSON; 200 even for rejected image quality |
 
 The `sample` query is optional; omitted values use `MOCK_SAMPLE`. Available IDs are
-`demo-perfect`, `demo-partial`, and `demo-skewed`. It selects only catalog entries,
+listed in `/health` (including `demo-blurry`, `demo-missing-marker`, `demo-dark`,
+and `demo-uneven-light`). It selects only catalog entries,
 not arbitrary file paths. Selecting a sample does not change the global default.
 Use the same ID for preview and capture when comparing a sheet.
 
@@ -55,10 +59,17 @@ Successful image responses include:
 - `X-Demo-Sample` in mock mode
 - `X-Edge-Capture-Ms`, `X-Image-Width`, and `X-Image-Height`
 - `Content-Type: image/jpeg` and `Cache-Control: no-store`
+- `X-Capture-Id` for correlating measurements
+
+Full captures also include `X-Edge-Quality-Ms`, `X-Edge-Total-Ms`,
+`X-Quality-Accepted`, `X-Sharpness`, and `X-Marker-Ids`; lighting headers are present
+when a valid page is found. Preview is an unchecked JPEG and leaves the latest
+quality report unchanged. The CLI remains a raw acquisition tool without gating.
 
 Unknown samples return 404. Demo selection in physical mode returns 400. Missing
 or corrupt assets, camera failures, or a busy camera return 503; busy responses
-include `Retry-After: 1`. One image request runs at a time per service process.
+include `Retry-After: 1`. One image/quality request runs at a time per service process,
+including quality processing. Quality rejection does not degrade service health.
 The service returns JPEGs without accumulating scan files on the Pi; the CLI saves
 files only when invoked separately.
 
@@ -113,7 +124,10 @@ Verify physical capture separately before claiming camera availability or accept
 the postponed hardware/calibration requirements. To remove boot startup, run
 `sudo systemctl disable --now cap-edge.service`.
 
-## Verification record
+## Phase 3 verification record (historical)
+
+The following records the original three-sample deployment. Current Phase 4
+verification is recorded in [the image quality guide](11-edge-image-quality.md).
 
 Local and Pi lint/format checks and all 20 camera-boundary/HTTP integration tests
 pass. The fresh Pi installed the locked environment with no heavy inference packages.

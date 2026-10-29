@@ -113,11 +113,22 @@ def main() -> None:
     transform = cv2.getRotationMatrix2D((1296, 972), 12, 0.88)
     skewed = cv2.warpAffine(perfect, transform, (2592, 1944), borderValue=BACKGROUND)
     skewed = cv2.convertScaleAbs(skewed, alpha=0.82)
+    blurry = cv2.GaussianBlur(perfect, (41, 41), 10)
+    missing = perfect.copy()
+    missing[90:180, 1830:1920] = 255  # Cover upper-right marker ID 1.
+    dark = cv2.convertScaleAbs(perfect, alpha=0.25)
+    # Simulate a broad shadow without changing the page geometry.
+    gradient = np.linspace(0.20, 1.0, perfect.shape[1], dtype=np.float32)
+    uneven = np.clip(perfect * gradient[None, :, None], 0, 255).astype(np.uint8)
     catalog = []
     for sample_id, label, image in (
         ("demo-perfect", "Correct marked answers (synthetic)", perfect),
         ("demo-partial", "Wrong, blank, and multiple marks (synthetic)", partial),
         ("demo-skewed", "Rotated and dimmed sheet (synthetic)", skewed),
+        ("demo-blurry", "Out-of-focus sheet (synthetic)", blurry),
+        ("demo-missing-marker", "Covered corner marker (synthetic)", missing),
+        ("demo-dark", "Insufficient light (synthetic)", dark),
+        ("demo-uneven-light", "Broad lighting gradient (synthetic)", uneven),
     ):
         capture_name = f"{sample_id}.jpg"
         preview_name = f"{sample_id}-preview.jpg"

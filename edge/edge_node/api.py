@@ -2,8 +2,11 @@
 
 import platform
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from time import perf_counter
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -17,6 +20,7 @@ from edge_node.camera import (
     create_camera,
 )
 from edge_node.config import Settings
+from edge_node.quality import assess_quality
 
 
 def system_telemetry() -> dict[str, object]:
@@ -53,8 +57,9 @@ def system_telemetry() -> dict[str, object]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.2.0")
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.3.0")
     app.state.capture_lock = Lock()
+    app.state.last_capture = None
     camera_error: str | None = None
     try:
         camera = create_camera(settings)
@@ -100,13 +105,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else None,
                 "available_samples": samples,
                 "detail": error,
+                "last_capture": app.state.last_capture,
                 **system_telemetry(),
             },
             status_code=200 if error is None else 503,
             headers={"Cache-Control": "no-store"},
         )
 
-    def capture_image(*, preview: bool, sample: str | None) -> Response:
+    def capture_image(
+        *, preview: bool, sample: str | None, report_only: bool = False
+    ) -> Response:
         if camera is None:
             raise HTTPException(status_code=503, detail=camera_error)
         if not app.state.capture_lock.acquire(blocking=False):
@@ -116,7 +124,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers={"Retry-After": "1"},
             )
         try:
+            started = perf_counter()
             image = camera.capture(preview=preview, sample=sample)
+            capture_id = uuid4().hex
+            headers = {
+                "Cache-Control": "no-store",
+                "X-Capture-Id": capture_id,
+                "X-Camera-Mode": image.camera_mode,
+                "X-Edge-Capture-Ms": f"{image.capture_ms:.2f}",
+                "X-Image-Width": str(image.width),
+                "X-Image-Height": str(image.height),
+            }
+            if image.sample_id is not None:
+                headers["X-Demo-Sample"] = image.sample_id
+            if not preview:
+                quality_started = perf_counter()
+                quality = assess_quality(image.jpeg, settings)
+                quality_ms = (perf_counter() - quality_started) * 1000
+                report = {
+                    "capture_id": capture_id,
+                    "captured_at": datetime.now(UTC).isoformat(),
+                    "camera_mode": image.camera_mode,
+                    "demo_sample": image.sample_id,
+                    "width": image.width,
+                    "height": image.height,
+                    "capture_ms": round(image.capture_ms, 2),
+                    "quality_ms": round(quality_ms, 2),
+                    "total_ms": round((perf_counter() - started) * 1000, 2),
+                    "quality": quality.model_dump(),
+                }
+                app.state.last_capture = report
+                logger.bind(**report).info("Image quality pre-check completed")
+                headers.update(
+                    {
+                        "X-Edge-Quality-Ms": str(report["quality_ms"]),
+                        "X-Edge-Total-Ms": str(report["total_ms"]),
+                        "X-Quality-Accepted": str(quality.accepted).lower(),
+                        "X-Sharpness": str(quality.sharpness),
+                        "X-Marker-Ids": ",".join(map(str, quality.detected_marker_ids)),
+                    }
+                )
+                if quality.brightness is not None:
+                    headers["X-Brightness"] = str(quality.brightness)
+                    headers["X-Illumination-Cv"] = str(quality.illumination_cv)
+                if report_only:
+                    return JSONResponse(report, headers=headers)
+                if not quality.accepted:
+                    return JSONResponse(
+                        {"detail": "Image quality check failed.", **report},
+                        status_code=422,
+                        headers=headers,
+                    )
         except UnknownSampleError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except SampleSelectionError as exc:
@@ -126,15 +184,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         finally:
             app.state.capture_lock.release()
-        headers = {
-            "Cache-Control": "no-store",
-            "X-Camera-Mode": image.camera_mode,
-            "X-Edge-Capture-Ms": f"{image.capture_ms:.2f}",
-            "X-Image-Width": str(image.width),
-            "X-Image-Height": str(image.height),
-        }
-        if image.sample_id is not None:
-            headers["X-Demo-Sample"] = image.sample_id
         return Response(image.jpeg, media_type="image/jpeg", headers=headers)
 
     @app.get("/preview", response_class=Response)
@@ -144,5 +193,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/capture", response_class=Response)
     def capture(sample: str | None = Query(default=None, max_length=64)) -> Response:
         return capture_image(preview=False, sample=sample)
+
+    @app.post("/quality", response_class=JSONResponse)
+    def quality(sample: str | None = Query(default=None, max_length=64)) -> Response:
+        return capture_image(preview=False, sample=sample, report_only=True)
 
     return app

@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     capture_dir: Path = EDGE_ROOT / "data" / "captures"
     mock_image_dir: Path = EDGE_ROOT / "demo_images"
     mock_sample: str = "demo-perfect"
+    quality_min_sharpness: float = Field(default=120.0, gt=0, allow_inf_nan=False)
+    quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
+    quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
 
     @field_validator("capture_dir", "mock_image_dir")
     @classmethod
