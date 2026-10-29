@@ -1,0 +1,673 @@
+{
+  "version": 1,
+  "id": "a4-v1",
+  "title": "STEM Science Check",
+  "synthetic_legacy": false,
+  "width": 1654,
+  "height": 2339,
+  "dictionary": "DICT_4X4_50",
+  "markers": {
+    "0": {
+      "x": 80,
+      "y": 80,
+      "width": 120,
+      "height": 120
+    },
+    "1": {
+      "x": 1454,
+      "y": 80,
+      "width": 120,
+      "height": 120
+    },
+    "2": {
+      "x": 1454,
+      "y": 2139,
+      "width": 120,
+      "height": 120
+    },
+    "3": {
+      "x": 80,
+      "y": 2139,
+      "width": 120,
+      "height": 120
+    }
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "kind": "mcq",
+      "prompt": "Which process uses sunlight to make food?",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 358,
+        "width": 1260,
+        "height": 105
+      },
+      "options": [
+        {
+          "label": "A",
+          "outline": {
+            "x": 222,
+            "y": 417,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 231,
+            "y": 426,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "B",
+          "outline": {
+            "x": 572,
+            "y": 417,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 581,
+            "y": 426,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "C",
+          "outline": {
+            "x": 922,
+            "y": 417,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 931,
+            "y": 426,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "D",
+          "outline": {
+            "x": 1272,
+            "y": 417,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 1281,
+            "y": 426,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q2",
+      "kind": "mcq",
+      "prompt": "What is the SI unit of force?",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 488,
+        "width": 1260,
+        "height": 105
+      },
+      "options": [
+        {
+          "label": "A",
+          "outline": {
+            "x": 222,
+            "y": 547,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 231,
+            "y": 556,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "B",
+          "outline": {
+            "x": 572,
+            "y": 547,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 581,
+            "y": 556,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "C",
+          "outline": {
+            "x": 922,
+            "y": 547,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 931,
+            "y": 556,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "D",
+          "outline": {
+            "x": 1272,
+            "y": 547,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 1281,
+            "y": 556,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q3",
+      "kind": "mcq",
+      "prompt": "What is the chemical formula of water?",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 618,
+        "width": 1260,
+        "height": 105
+      },
+      "options": [
+        {
+          "label": "A",
+          "outline": {
+            "x": 222,
+            "y": 677,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 231,
+            "y": 686,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "B",
+          "outline": {
+            "x": 572,
+            "y": 677,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 581,
+            "y": 686,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "C",
+          "outline": {
+            "x": 922,
+            "y": 677,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 931,
+            "y": 686,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "D",
+          "outline": {
+            "x": 1272,
+            "y": 677,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 1281,
+            "y": 686,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q4",
+      "kind": "mcq",
+      "prompt": "Which organ pumps blood?",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 748,
+        "width": 1260,
+        "height": 105
+      },
+      "options": [
+        {
+          "label": "A",
+          "outline": {
+            "x": 222,
+            "y": 807,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 231,
+            "y": 816,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "B",
+          "outline": {
+            "x": 572,
+            "y": 807,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 581,
+            "y": 816,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "C",
+          "outline": {
+            "x": 922,
+            "y": 807,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 931,
+            "y": 816,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "D",
+          "outline": {
+            "x": 1272,
+            "y": 807,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 1281,
+            "y": 816,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q5",
+      "kind": "mcq",
+      "prompt": "Which gas is released in photosynthesis?",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 878,
+        "width": 1260,
+        "height": 105
+      },
+      "options": [
+        {
+          "label": "A",
+          "outline": {
+            "x": 222,
+            "y": 937,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 231,
+            "y": 946,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "B",
+          "outline": {
+            "x": 572,
+            "y": 937,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 581,
+            "y": 946,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "C",
+          "outline": {
+            "x": 922,
+            "y": 937,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 931,
+            "y": 946,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "D",
+          "outline": {
+            "x": 1272,
+            "y": 937,
+            "width": 37,
+            "height": 37
+          },
+          "sample": {
+            "x": 1281,
+            "y": 946,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q6",
+      "kind": "true_false",
+      "prompt": "Plants can release oxygen.",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 1138,
+        "width": 1260,
+        "height": 48
+      },
+      "options": [
+        {
+          "label": "T",
+          "outline": {
+            "x": 1200,
+            "y": 1145,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1205,
+            "y": 1150,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "F",
+          "outline": {
+            "x": 1360,
+            "y": 1145,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1365,
+            "y": 1150,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q7",
+      "kind": "true_false",
+      "prompt": "Mass is measured in seconds.",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 1203,
+        "width": 1260,
+        "height": 48
+      },
+      "options": [
+        {
+          "label": "T",
+          "outline": {
+            "x": 1200,
+            "y": 1210,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1205,
+            "y": 1215,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "F",
+          "outline": {
+            "x": 1360,
+            "y": 1210,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1365,
+            "y": 1215,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q8",
+      "kind": "true_false",
+      "prompt": "A closed circuit can carry current.",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 1268,
+        "width": 1260,
+        "height": 48
+      },
+      "options": [
+        {
+          "label": "T",
+          "outline": {
+            "x": 1200,
+            "y": 1275,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1205,
+            "y": 1280,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "F",
+          "outline": {
+            "x": 1360,
+            "y": 1275,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1365,
+            "y": 1280,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q9",
+      "kind": "true_false",
+      "prompt": "Water contains hydrogen.",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 1333,
+        "width": 1260,
+        "height": 48
+      },
+      "options": [
+        {
+          "label": "T",
+          "outline": {
+            "x": 1200,
+            "y": 1340,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1205,
+            "y": 1345,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "F",
+          "outline": {
+            "x": 1360,
+            "y": 1340,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1365,
+            "y": 1345,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "q10",
+      "kind": "true_false",
+      "prompt": "The Sun is a planet.",
+      "points": 1,
+      "bbox": {
+        "x": 180,
+        "y": 1398,
+        "width": 1260,
+        "height": 48
+      },
+      "options": [
+        {
+          "label": "T",
+          "outline": {
+            "x": 1200,
+            "y": 1405,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1205,
+            "y": 1410,
+            "width": 19,
+            "height": 19
+          }
+        },
+        {
+          "label": "F",
+          "outline": {
+            "x": 1360,
+            "y": 1405,
+            "width": 29,
+            "height": 29
+          },
+          "sample": {
+            "x": 1365,
+            "y": 1410,
+            "width": 19,
+            "height": 19
+          }
+        }
+      ]
+    }
+  ],
+  "crops": [
+    {
+      "id": "student_id",
+      "kind": "student_id",
+      "prompt": "Four-digit student ID",
+      "bbox": {
+        "x": 450,
+        "y": 245,
+        "width": 900,
+        "height": 65
+      }
+    },
+    {
+      "id": "q11",
+      "kind": "short_answer",
+      "prompt": "Name the process that uses light to make food.",
+      "bbox": {
+        "x": 200,
+        "y": 1580,
+        "width": 1240,
+        "height": 65
+      }
+    },
+    {
+      "id": "q12",
+      "kind": "short_answer",
+      "prompt": "Name one gas released by plants in light.",
+      "bbox": {
+        "x": 200,
+        "y": 1700,
+        "width": 1240,
+        "height": 65
+      }
+    },
+    {
+      "id": "q13",
+      "kind": "essay",
+      "prompt": "Explain why light is important for plant growth.",
+      "bbox": {
+        "x": 200,
+        "y": 1870,
+        "width": 1240,
+        "height": 230
+      }
+    }
+  ]
+}

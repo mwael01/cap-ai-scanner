@@ -5,6 +5,7 @@ inference never runs on the Pi.
 """
 
 from collections import Counter
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -32,6 +33,14 @@ class QualityReport(BaseModel):
     duplicate_marker_ids: list[int]
     marker_geometry_valid: bool
     thresholds: dict[str, float]
+
+
+@dataclass
+class QualityInspection:
+    report: QualityReport
+    # Full-frame coordinates, retained so grading need not detect markers twice.
+    corners: tuple[np.ndarray, ...]
+    ids: list[int]
 
 
 def page_quad(
@@ -98,7 +107,7 @@ def page_lighting(gray: np.ndarray, quad: np.ndarray) -> tuple[float, float]:
     return mean, float(np.std(levels) / max(mean, 1.0))
 
 
-def assess_quality(jpeg: bytes, settings: Settings) -> QualityReport:
+def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
     """Decode only half-resolution grayscale (~1.3MB), preserving the source JPEG."""
     if jpeg_dimensions(jpeg) != CAPTURE_SIZE:
         raise CameraError("Quality checks require a 2592x1944 capture, not a preview.")
@@ -147,7 +156,7 @@ def assess_quality(jpeg: bytes, settings: Settings) -> QualityReport:
         and illumination_cv >= settings.quality_max_illumination_cv
     ):
         reject("uneven_lighting", "Remove shadows and light the page evenly.")
-    return QualityReport(
+    report = QualityReport(
         accepted=not reasons,
         reasons=reasons,
         guidance=guidance,
@@ -165,3 +174,8 @@ def assess_quality(jpeg: bytes, settings: Settings) -> QualityReport:
             "max_illumination_cv": settings.quality_max_illumination_cv,
         },
     )
+    return QualityInspection(report, tuple(item * 2 for item in corners), ids)
+
+
+def assess_quality(jpeg: bytes, settings: Settings) -> QualityReport:
+    return inspect_quality(jpeg, settings).report

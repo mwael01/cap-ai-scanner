@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     capture_dir: Path = EDGE_ROOT / "data" / "captures"
     mock_image_dir: Path = EDGE_ROOT / "demo_images"
     mock_sample: str = "demo-perfect"
+    lens_calibration_path: Path | None = None
     quality_min_sharpness: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
     quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
@@ -49,3 +50,8 @@ class Settings(BaseSettings):
         """Resolve configured relative paths from edge/, even outside that folder."""
         value = value.expanduser()
         return value if value.is_absolute() else EDGE_ROOT / value
+
+    @field_validator("lens_calibration_path")
+    @classmethod
+    def resolve_calibration(cls, value: Path | None) -> Path | None:
+        return None if value is None else cls.resolve_capture_dir(value)

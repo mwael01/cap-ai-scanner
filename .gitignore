@@ -35,3 +35,4 @@ frontend/dist/
 edge/data/
 .ruff_cache/
 .pytest_cache/
+templates/output/

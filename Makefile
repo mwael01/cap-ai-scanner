@@ -1,8 +1,9 @@
 UV ?= uv
 EDGE_URL ?= http://localhost:8001
 CAPTURES ?= 100
+GRADING_CAPTURES ?= 30
 
-.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality edge-verify-reliability demo-images check test
+.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality edge-verify-reliability edge-verify-grading exam-template demo-images check test
 
 help:
 	@echo "make edge-setup     Install locked edge dependencies and development tools"
@@ -17,6 +18,8 @@ help:
 	@echo "make edge-capture-test  Save ten consecutive full-resolution captures"
 	@echo "make edge-verify-quality EDGE_URL=http://<pi-ip>:8001  Verify deployed mock quality checks"
 	@echo "make edge-verify-reliability EDGE_URL=http://<pi-ip>:8001 CAPTURES=100  Run mock endurance/busy checks"
+	@echo "make edge-verify-grading EDGE_URL=http://<pi-ip>:8001 GRADING_CAPTURES=30  Check local OMR and timing"
+	@echo "make exam-template  Generate printable A4 PDF/PNG and synthetic grading fixtures"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
 
@@ -56,9 +59,15 @@ edge-verify-quality:
 edge-verify-reliability:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_reliability --url "$(EDGE_URL)" --captures "$(CAPTURES)"
 
+edge-verify-grading:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_grading --url "$(EDGE_URL)" --captures "$(GRADING_CAPTURES)"
+
+exam-template:
+	cd edge && $(UV) run --locked --group print python ../templates/generate_exam.py
+
 check:
-	cd edge && $(UV) run --locked --no-sync ruff check . ../templates/generate_demo_images.py
-	cd edge && $(UV) run --locked --no-sync ruff format --check . ../templates/generate_demo_images.py
+	cd edge && $(UV) run --locked --no-sync ruff check . ../templates/*.py
+	cd edge && $(UV) run --locked --no-sync ruff format --check . ../templates/*.py
 	$(MAKE) edge-check
 
 test: edge-check

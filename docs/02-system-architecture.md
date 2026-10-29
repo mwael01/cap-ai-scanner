@@ -1,6 +1,6 @@
 # System Architecture & Data Flow (`02-system-architecture.md`)
 
-> The edge `/health`, `/preview`, `/capture`, `/quality`, and indicator feedback subsystems are implemented and verified on the Raspberry Pi. The local CV/OMR pipeline, local SQLite persistence, Supabase synchronization, and cloud heavy AI below represent the target production architecture. See [the edge service guide](10-edge-service-and-demo-mode.md), [the image quality guide](11-edge-image-quality.md), and [the indicator guide](12-capture-indicators.md) for runnable edge functionality.
+> Edge capture, quality checks, indicators, and local CV/OMR (`POST /grade`) are implemented. Grading keeps the latest report and images in memory. Local SQLite persistence, cloud sync, heavy AI, and dashboards remain later milestones. See [the local OMR guide](14-local-omr.md) for the current contract and measured limits; physical-camera calibration remains deferred.
 
 ---
 
@@ -23,9 +23,9 @@ sequenceDiagram
     Teacher->>LocalUI: Inspects live camera stream (/preview) & aligns sheet
     LocalUI->>Edge: GET /preview (640x480 low-latency JPEG)
     Teacher->>LocalUI: Clicks "Scan & Grade" (or presses hardware button)
-    LocalUI->>Edge: POST /capture (run_quality=true)
-    Note over Edge: 1. Captures full 2592x1944 still<br/>2. Measures Laplacian focus & 3x3 lighting<br/>3. Detects ArUco corners 0, 1, 2, 3<br/>4. Pulses Green LED (BCM24)
-    Note over Edge: 5. Undistort & Homography Warp (OpenCV)<br/>6. Slice Question ROIs<br/>7. Local OMR Bubble Scoring (Pixel-Density)<br/>8. Draw Visual Annotations (OpenCV Bounding Boxes)
+    LocalUI->>Edge: POST /grade (template_id, answer_key)
+    Note over Edge: 1. Captures full 2592x1944 still<br/>2. Measures Laplacian focus & 3x3 lighting<br/>3. Detects ArUco corners 0, 1, 2, 3
+    Note over Edge: 4. Optional measured undistortion & Homography Warp<br/>5. Slice Question ROIs<br/>6. Local OMR Bubble Scoring<br/>7. Draw Visual Annotations<br/>8. Brief Green Success Pulse (BCM24)
     Edge->>LocalDB: Store Submission, Scores & Overlay (< 850ms Total)
     LocalDB-->>LocalUI: Display Local Scored Result & Overlays (< 1.0s)
 
@@ -115,7 +115,7 @@ When an exam includes handwritten short-answer or multi-line essay questions:
 | **4. Essay Scoring (`DeBERTa-v3`)** | Hugging Face Spaces | $\le 450\text{ ms}$ | Semantic rubric similarity + `RapidFuzz` keyword coverage + feedback generator. |
 | **5. Cloud Sync & Save** | Pi / HF $\rightarrow$ Supabase | $\le 500\text{ ms}$ | Sync complete submission record and images to Supabase Postgres & Storage Bucket. |
 | **6. Realtime Dashboard Render** | Supabase $\rightarrow$ Vercel | $\le 150\text{ ms}$ | Online Teacher Dashboard updates analytics and displays complete graded sheet. |
-| **Total End-to-End Latency** | **Full Hybrid Ecosystem** | **$\approx 3.80\text{ s}$ ($\le 5.0\text{ s}$)** | **PASSES mandatory Response Time requirement.** |
+| **Total End-to-End Latency** | **Full Hybrid Ecosystem** | **$\approx 3.80\text{ s}$ ($\le 5.0\text{ s}$)** | **Target budget; full hybrid latency remains unverified.** |
 
 ---
 
@@ -128,10 +128,19 @@ When an exam includes handwritten short-answer or multi-line essay questions:
 | `GET` | `/` | Serves the **Local Edge Dashboard** (preview, diagnostics, and locally scored overlays). |
 | `GET` | `/health` | Returns hardware status, camera mode (physical vs mock), CPU temperature, and RAM usage. |
 | `GET` | `/preview` | Returns an unchecked $640 \times 480$ JPEG stream for real-time camera alignment. |
-| `POST` | `/capture` | Captures 5MP frame, executes edge quality checks, activates LEDs, runs local CV+OMR, and stores in SQLite. |
+| `POST` | `/capture` | Implemented: quality-gated original JPEG; no grading or SQLite write. |
 | `POST` | `/quality` | Runs full-frame quality checks without transferring image bytes; returns JSON metrics. |
+| `GET` | `/templates` | Implemented: versioned A4 and legacy demo layouts. |
+| `POST` | `/grade` | Implemented: fresh capture, quality, local CV/OMR, JSON scores and image URLs; latest result in memory. |
+| `GET` | `/grade/latest` | Implemented: most recent successful local grading report. |
+| `GET` | `/grade/{capture_id}/images/{name}` | Implemented: latest raw/warped/annotated/cropped JPEG; older IDs return 404. |
 | `GET` | `/submissions/local` | Lists locally stored submissions from `scanner_local.db`. |
 | `POST` | `/sync` | Triggers background synchronization of unsynced local records to Supabase. |
+
+`/`, `/submissions/local`, and `/sync` above are planned interfaces. They are not
+implemented in Milestone 6. `/preview` returns a single JPEG per request, not an
+MJPEG stream. Latency tables and the persistence/cloud parts of the sequence are
+design targets; implemented measurements are in [the OMR guide](14-local-omr.md).
 
 ### 4.2 Hugging Face Spaces Heavy AI API (`https://<space-name>.hf.space/api`)
 

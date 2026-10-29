@@ -19,7 +19,11 @@ gpio = [
 ]
 
 [dependency-groups]
-dev = ["ruff>=0.8,<1", "httpx2"]
+dev = [
+    "ruff>=0.8,<1",
+    "httpx2",
+]
+print = ["reportlab>=4,<5"]
 
 [tool.uv]
 package = false

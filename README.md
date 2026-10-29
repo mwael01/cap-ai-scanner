@@ -27,6 +27,14 @@ is disabled until its transistor driver is connected.
 Phase 5 verifies recovery, process-memory telemetry, bounded busy handling, and
 supervised GPIO cleanup. It passed 62 tests, 150 demo captures, concurrent-request
 checks, controlled restart/crash recovery, and automatic startup after reboot.
+Milestone 6 adds a printable A4 template, optional lens undistortion, local
+perspective warp, question crops, deterministic MCQ/true-false grading, and
+annotated JPEGs via `POST /grade`. The original capture API remains compatible.
+Grades currently retain only the latest result in memory; local SQLite storage
+is the next milestone. Handwriting/essay crops await cloud AI, and physical-camera
+accuracy remains unverified.
+Verification passed 76 tests on both machines and 30 Pi demo scans, with **486 ms
+p95** local processing and **119 MiB** peak service memory.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
@@ -35,6 +43,7 @@ checks, controlled restart/crash recovery, and automatic startup after reboot.
 - [Image quality checks and verification](docs/11-edge-image-quality.md)
 - [LED/buzzer wiring and acceptance feedback](docs/12-capture-indicators.md)
 - [Reliability and recovery evidence](docs/13-edge-reliability.md)
+- [Printable template and local OMR](docs/14-local-omr.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.

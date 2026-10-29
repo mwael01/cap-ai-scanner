@@ -1,7 +1,8 @@
 # Implementation Roadmap and Phase Gates
 
-The immediate milestone is a reliable Raspberry Pi capture node. Model inference,
-hosting, and the dashboard are deferred. Each phase ends with verification evidence,
+The capture-node phases and local CV/OMR are implemented in mock mode. Local
+persistence follows before cloud AI, hosting, and dashboards. Each phase ends with
+verification evidence,
 updated documentation, and a focused local Git commit. Wait for the user's
 confirmation before starting the next phase; do not push commits unless requested.
 
@@ -14,14 +15,16 @@ confirmation before starting the next phase; do not push commits unless requeste
 | 3. Edge HTTP service | `/health`, `/preview`, `/capture`, demo JPEGs, and `MOCK_CAMERA=true` | Laptop accesses all endpoints; mock mode works without hardware; service survives Pi reboot | Passed in mock mode; user authorized Phase 4 |
 | 4. Image quality checks | Laplacian sharpness, ArUco IDs 0–3, lighting checks, `/quality`, response telemetry | Blur and missing markers produce corresponding measurable changes | Passed in mock mode; user authorized Phase 5 |
 | 4 extension. Acceptance indicators | Brief green/red pulses, synchronized success/failure beep patterns, optional active/passive buzzer | Correct feedback, automatic all-off, cancellation, and physical LED/sound observation | 53 tests pass on laptop/Pi; real LEDs on BCM24/25 confirmed and integrated; TMB12A05 active buzzer on BCM23 disabled pending transistor driver |
-| 5. Reliable operation | Recovery/error telemetry, endurance/burst checks, supervised restart and GPIO cleanup | Repeated captures and recovery tests pass | Passed in mock-camera / real-LED mode: 62 tests, 150 captures, burst, crash/stop recovery and reboot; Milestone 6 (edge warp & local OMR) awaits confirmation |
+| 5. Reliable operation | Recovery/error telemetry, endurance/burst checks, supervised restart and GPIO cleanup | Repeated captures and recovery tests pass | Passed in mock-camera / real-LED mode: 62 tests, 150 captures, burst, crash/stop recovery and reboot |
+| 6. Template and local CV/OMR | Printable A4 PDF, versioned ROIs, optional measured undistortion, local homography, objective scoring, crops and annotations | Synthetic scores and changed keys verified; Pi latency and memory measured | Passed in mock-camera / real-LED mode: 76 tests, 30 scans, p95 486.44 ms, peak 119.13 MiB, fresh-start and concurrent grading checks; [verification](14-local-omr.md) |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
 Restore the edge environment and configure mock mode; do not resume physical camera
 troubleshooting during these phases. The user subsequently authorized Phase 4.
 See [the quality verification record](11-edge-image-quality.md). Phase 5 was
 subsequently authorized and passed; see [the reliability record](13-edge-reliability.md).
-Wait for confirmation before starting Milestone 6. Synthetic images establish integration behavior,
+The user authorized Milestone 6 after reviewing the updated edge/cloud targets.
+Wait for confirmation before starting Milestone 7. Synthetic images establish integration behavior,
 not optical calibration or model accuracy.
 The user also requested physical acceptance indicators and later identified the
 buzzer as TMB12A05 (active). Feedback must be brief, with both LEDs off afterward.
@@ -31,7 +34,7 @@ remains pending independently of Phase 5 software reliability.
 
 ## Later integration milestones
 
-1. **Milestone 6: Standardized Template, Edge Homography Warp & Local OMR:** Generate the standardized A4 ArUco template and implement on-device lens undistortion, perspective warping, ROI slicing, and deterministic bubble grading on the Pi in $< 800\text{ ms}$.
+1. **Milestone 6: Standardized Template, Edge Homography Warp & Local OMR:** Implemented; see [the local OMR guide](14-local-omr.md). Optional measured lens correction is supported; physical calibration remains deferred. This stage retains one result in memory and does not require a laptop host.
 2. **Milestone 7: Local SQLite Persistence & Offline Mode:** Implement local `scanner_local.db` storage on the Pi to store scans, scores, and annotated overlays with zero internet dependency.
 3. **Milestone 8: Cloud Persistence & Sync Agent (Supabase):** Provision Supabase PostgreSQL schema and public Storage Bucket (`exam-scans`), and implement the Pi's background sync client to push local scans and scores to the cloud when online.
 4. **Milestone 9: Heavy AI Microservice (Google Colab Training & Hugging Face Spaces Serving):** Train TrOCR (handwriting OCR) and DeBERTa-v3 (essay grading) on Google Colab (T4 GPU), export ONNX models, and deploy the containerized FastAPI scoring microservice to Hugging Face Spaces.

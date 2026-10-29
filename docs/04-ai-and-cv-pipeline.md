@@ -34,16 +34,29 @@ flowchart TD
 
 ## 2. Deterministic Exam Sheet Template (`templates/`)
 
-To guarantee sub-millimeter ROI alignment on a 5MP sensor, all exams use our standardized A4 template (`1654 × 2339 px` at 200 DPI):
-- **Corner Fiducials:** Four $120 \times 120\text{ px}$ ($15\text{ mm}$) ArUco markers (`cv2.aruco.DICT_4X4_50`, IDs `0` = Top-Left, `1` = Top-Right, `2` = Bottom-Right, `3` = Bottom-Left) inset $10\text{ mm}$ from the page edges.
-- **Homography Calculation:**
-  - The inner corners of the 4 detected ArUco markers map deterministically to target canvas coordinates `[(100, 100), (1554, 100), (1554, 2239), (100, 2239)]` via `cv2.getPerspectiveTransform()` and `cv2.warpPerspective()`.
-- **Predefined Question Zones (`template_v1.json`):**
-  - **Header Zone:** Student Name & 4-Digit Student ID OMR/Handwritten Boxes.
-  - **Section A (Questions 1–5):** 4-option (`A, B, C, D`) Multiple Choice OMR bubbles.
-  - **Section B (Questions 6–10):** True/False (`T / F`) & 3-item Matching Grid checkboxes.
-  - **Section C (Questions 11–13):** Single-line bounded boxes ($550 \times 90\text{ px}$) for handwritten English terms, formulas, or numeric values.
-  - **Section D (Question 14):** 4-line structured essay box ($1350 \times 420\text{ px}$) with faint dropout guide lines for a 40–80 word conceptual answer.
+Milestone 6 implements `templates/layouts/a4-v1.json`, normalized to **1654 × 2339**
+pixels (approximately 200 DPI A4). `make exam-template` generates its printable PDF.
+The JSON is the shared source of marker locations and objective/crop ROIs:
+
+- Four **120 × 120** markers, IDs 0–3 clockwise from upper left, inset **80 px**
+  (approximately 10 mm). All **16 detected corners** map to their exact layout
+  coordinates with `cv2.findHomography` and `cv2.warpPerspective`; the maximum
+  corner reprojection error must not exceed 6 normalized pixels.
+- Header: name/class fields and a student-ID crop. Student-ID reading is deferred.
+- Section A: five four-option MCQs. Section B: five T/F questions. Matching-grid
+  grading is not implemented in this version.
+- Section C: two short-answer crops (`q11`, `q12`). Section D: a four-line essay
+  crop (`q13`). Handwritten sections are cropped, not yet scored.
+- `templates/layouts/demo-v1.json` separately describes the older demo JPEGs,
+  whose question and marker positions differ from the new printable template.
+
+See [the local OMR guide](14-local-omr.md) for thresholds, API contracts, measured
+timings, and limits. Sub-millimeter physical alignment and real-paper accuracy
+require the working camera and calibration rig; synthetic fixtures do not prove
+them. The model/dataset sections below describe future training and evaluation
+targets, not already trained models or collected datasets. Current OMR uses
+adaptive thresholding and interior fill ratios, with uncertain/multiple marks
+flagged for review; crossed-out/erased answers are not reliably classified yet.
 
 ---
 
@@ -113,7 +126,7 @@ To satisfy this requirement thoroughly, we use a two-tier AI engineering approac
 
 ## 4. Exhibition Rubric & Dataset Evidence Package
 
-To make it effortless for Capstone Judges to verify our AI models during the exhibition, the repository includes:
+The planned evidence package for Capstone Judges is:
 1. **`notebooks/02_omr_yolo_training.ipynb`** — Dataset samples, training loss curves, and confusion matrix ($>98\%$ accuracy).
 2. **`notebooks/03_trocr_handwriting_finetune.ipynb`** — IAM + Pi Camera dataset visualization, CER/WER curves before vs. after fine-tuning ($>88\%$ accuracy).
 3. **`notebooks/04_essay_scoring_deberta.ipynb`** — ASAP-SAS STEM dataset distribution, rubric definition table, QWK/Accuracy evaluation ($>86\%$ accuracy).

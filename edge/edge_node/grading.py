@@ -1,0 +1,283 @@
+"""Bounded local CV/OMR. No network, database, OCR, or heavy inference imports."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from time import perf_counter
+from typing import Literal
+
+import cv2
+import numpy as np
+from pydantic import Field, ValidationError, model_validator
+
+from edge_node.camera import CAPTURE_SIZE, CameraError
+from edge_node.layout import Schema, Template
+from edge_node.quality import QualityInspection, page_quad
+
+UNMARKED_MAX = 0.08
+MARKED_MIN = 0.30
+
+
+class AlignmentError(CameraError):
+    """Markers could not be mapped consistently to the selected layout."""
+
+
+class Calibration(Schema):
+    version: Literal[1]
+    image_width: Literal[2592]
+    image_height: Literal[1944]
+    camera_matrix: list[list[float]]
+    distortion_coefficients: list[float] = Field(min_length=4, max_length=8)
+
+    @model_validator(mode="after")
+    def valid_matrix(self) -> "Calibration":
+        k = np.asarray(self.camera_matrix)
+        if k.shape != (3, 3) or k[0, 0] <= 0 or k[1, 1] <= 0:
+            raise ValueError("Calibration requires a 3x3 positive-focal-length matrix")
+        if not np.allclose(k[2], [0, 0, 1]):
+            raise ValueError("Invalid homogeneous camera matrix")
+        if len(self.distortion_coefficients) not in (4, 5, 8):
+            raise ValueError("Use 4, 5, or 8 OpenCV distortion coefficients")
+        return self
+
+
+def read_calibration(path: Path | None) -> Calibration | None:
+    try:
+        return (
+            None if path is None else Calibration.model_validate_json(path.read_text())
+        )
+    except (OSError, ValidationError) as exc:
+        raise CameraError(
+            "Configured lens calibration is unavailable or invalid"
+        ) from exc
+
+
+def jpeg(pixels: np.ndarray) -> bytes:
+    ok, encoded = cv2.imencode(".jpg", pixels, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise CameraError("Could not encode grading image")
+    return encoded.tobytes()
+
+
+@dataclass
+class GradedSheet:
+    report: dict
+    images: dict[str, bytes]
+
+
+def warp_sheet(
+    data: bytes,
+    template: Template,
+    inspection: QualityInspection,
+    calibration: Calibration | None,
+) -> tuple[np.ndarray, float]:
+    """Decode grayscale once; marker corners map to their exact print coordinates."""
+    gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if gray is None or gray.shape != (CAPTURE_SIZE[1], CAPTURE_SIZE[0]):
+        raise CameraError("Could not decode the full-resolution grading image")
+    corners, ids = inspection.corners, inspection.ids
+    if calibration is not None:
+        gray = cv2.undistort(
+            gray,
+            np.asarray(calibration.camera_matrix, dtype=np.float64),
+            np.asarray(calibration.distortion_coefficients, dtype=np.float64),
+        )
+        detector = cv2.aruco.ArucoDetector(
+            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        )
+        detected, marker_ids, _ = detector.detectMarkers(gray[::2, ::2])
+        corners = tuple(c * 2 for c in detected)
+        ids = [] if marker_ids is None else marker_ids.flatten().tolist()
+    if not inspection.report.accepted or page_quad(corners, ids, gray.shape) is None:
+        raise AlignmentError("Four consistent corner markers are required to grade")
+    by_id = dict(zip(ids, corners, strict=True))
+    source = np.concatenate([by_id[i].reshape(4, 2) for i in range(4)])
+    target = np.asarray(
+        [template.markers[str(i)].corners() for i in range(4)], np.float32
+    ).reshape(-1, 2)
+    matrix, _ = cv2.findHomography(source, target, method=0)
+    if matrix is None or not np.isfinite(matrix).all():
+        raise AlignmentError("Cannot align the selected template")
+    projected = cv2.perspectiveTransform(source.reshape(1, -1, 2), matrix)[0]
+    error = float(np.linalg.norm(projected - target, axis=1).max())
+    if error > 6.0:
+        raise AlignmentError("Marker geometry does not match the selected template")
+    warped = cv2.warpPerspective(
+        gray, matrix, (template.width, template.height), borderValue=255
+    )
+    return warped, round(error, 3)
+
+
+def classify_mark(ratio: float) -> str:
+    if ratio <= UNMARKED_MAX:
+        return "unmarked"
+    return "marked" if ratio >= MARKED_MIN else "ambiguous"
+
+
+def grade_sheet(
+    data: bytes,
+    template: Template,
+    answer_key: dict[str, str],
+    inspection: QualityInspection,
+    calibration: Calibration | None = None,
+) -> GradedSheet:
+    started = perf_counter()
+    warped, alignment_error = warp_sheet(data, template, inspection, calibration)
+    warp_ms = (perf_counter() - started) * 1000
+    grading_started = perf_counter()
+    answers = []
+    for question in template.questions:
+        options = []
+        for option in question.options:
+            b = option.sample
+            # A 25px halo preserves the full 51px Gaussian neighborhood while
+            # avoiding a costly threshold of ~3.9 million unused page pixels.
+            left, top = max(0, b.x - 25), max(0, b.y - 25)
+            context = warped[top : b.y + b.height + 25, left : b.x + b.width + 25]
+            binary = cv2.adaptiveThreshold(
+                context,
+                255,
+                cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv2.THRESH_BINARY_INV,
+                51,
+                15,
+            )
+            patch = binary[
+                b.y - top : b.y - top + b.height,
+                b.x - left : b.x - left + b.width,
+            ]
+            ratio = cv2.countNonZero(patch) / patch.size
+            options.append(
+                {
+                    "label": option.label,
+                    "fill_ratio": round(ratio, 4),
+                    "state": classify_mark(ratio),
+                    "bbox": option.outline.model_dump(),
+                }
+            )
+        marked = [o["label"] for o in options if o["state"] == "marked"]
+        ambiguous = any(o["state"] == "ambiguous" for o in options)
+        selected = marked[0] if len(marked) == 1 and not ambiguous else None
+        status = (
+            "ambiguous"
+            if ambiguous
+            else "multiple"
+            if len(marked) > 1
+            else "blank"
+            if not marked
+            else "correct"
+            if selected == answer_key[question.id]
+            else "incorrect"
+        )
+        feedback = {
+            "correct": "Correct answer.",
+            "incorrect": f"Review this question. Expected {answer_key[question.id]}.",
+            "blank": "No answer detected.",
+            "multiple": "More than one answer detected; teacher review required.",
+            "ambiguous": "Uncertain mark detected; teacher review required.",
+        }[status]
+        answers.append(
+            {
+                "question_id": question.id,
+                "kind": question.kind,
+                "selected": selected,
+                "marked_options": marked,
+                "expected": answer_key[question.id],
+                "status": status,
+                "needs_review": status in ("ambiguous", "multiple"),
+                "awarded_points": question.points if status == "correct" else 0,
+                "max_points": question.points,
+                "bbox": question.bbox.model_dump(),
+                "options": options,
+                "feedback": feedback,
+            }
+        )
+    total = sum(a["awarded_points"] for a in answers)
+    maximum = sum(q.points for q in template.questions)
+    grading_ms = (perf_counter() - grading_started) * 1000
+    annotation_started = perf_counter()
+    overlay = cv2.cvtColor(warped, cv2.COLOR_GRAY2BGR)
+    for question, answer in zip(template.questions, answers, strict=True):
+        color = (
+            (50, 145, 25)
+            if answer["status"] == "correct"
+            else (0, 150, 220)
+            if answer["needs_review"]
+            else (45, 45, 210)
+        )
+        box = question.bbox
+        cv2.rectangle(
+            overlay, (box.x, box.y), (box.x + box.width, box.y + box.height), color, 2
+        )
+        label = (
+            f"{question.id}: {answer['status']} "
+            f"{answer['awarded_points']:g}/{question.points:g}"
+        )
+        label_at = (box.x + 5, box.y - 8)
+        label_scale = 0.55
+        if question.kind == "true_false":
+            # The legacy T/F rows have no room above for a second line of text.
+            label = (
+                f"{answer['status']} {answer['awarded_points']:g}/{question.points:g}"
+            )
+            label_at = (box.x + box.width + 8, box.y + box.height // 2 + 5)
+            label_scale = 0.45
+            text_width = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, label_scale, 1
+            )[0][0]
+            label_scale *= min(1, (template.width - label_at[0] - 8) / text_width)
+        cv2.putText(
+            overlay,
+            label,
+            label_at,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            label_scale,
+            color,
+            1 if question.kind == "true_false" else 2,
+            cv2.LINE_AA,
+        )
+        for option in question.options:
+            b = option.outline
+            cv2.rectangle(
+                overlay,
+                (b.x - 3, b.y - 3),
+                (b.x + b.width + 3, b.y + b.height + 3),
+                color,
+                1,
+            )
+    images = {"raw": data, "warped": jpeg(warped), "annotated": jpeg(overlay)}
+    crops = []
+    for crop in template.crops:
+        images[crop.id] = jpeg(warped[crop.bbox.slices()])
+        crops.append(
+            {
+                "id": crop.id,
+                "kind": crop.kind,
+                "bbox": crop.bbox.model_dump(),
+                "status": "not_read"
+                if crop.kind == "student_id"
+                else "pending_heavy_ai",
+            }
+        )
+    return GradedSheet(
+        report={
+            "template_id": template.id,
+            "template_version": template.version,
+            "grading_scope": "objective_only",
+            "objective_score": total,
+            "objective_max_score": maximum,
+            "objective_percentage": round(100 * total / maximum, 2),
+            "needs_review": any(a["needs_review"] for a in answers),
+            "answers": answers,
+            "crops": crops,
+            "width": template.width,
+            "height": template.height,
+            "undistortion_applied": calibration is not None,
+            "max_alignment_error_px": alignment_error,
+            "mark_thresholds": {"unmarked_max": UNMARKED_MAX, "marked_min": MARKED_MIN},
+            "warp_ms": round(warp_ms, 2),
+            "grading_ms": round(grading_ms, 2),
+            "ocr_ms": 0.0,
+            "annotation_ms": round((perf_counter() - annotation_started) * 1000, 2),
+        },
+        images=images,
+    )

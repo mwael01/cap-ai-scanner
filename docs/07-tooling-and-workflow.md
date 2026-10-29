@@ -16,11 +16,13 @@ make edge-check
 make edge              # Start the HTTP service using edge/.env
 make edge-mock         # Start the HTTP service with demo images
 make demo-images       # Regenerate synthetic JPEGs on the laptop
+make exam-template     # Printable A4 PDF/PNG + projective synthetic captures
 make edge-capture       # On the Pi: one full-resolution JPEG
 make edge-preview       # On the Pi: one 640x480 preview JPEG
 make edge-capture-test  # On the Pi: ten consecutive full-resolution captures
 make edge-verify-quality EDGE_URL=http://192.168.0.144:8001
 make edge-verify-reliability EDGE_URL=http://192.168.0.144:8001 CAPTURES=150
+make edge-verify-grading EDGE_URL=http://192.168.0.144:8001 GRADING_CAPTURES=30
 make check
 make test
 ```
@@ -42,6 +44,11 @@ The HTTP checker performs no service control; restart/crash tests are separate.
 The test-only HTTP client is `httpx2`, as preferred by
 the installed Starlette version; runtime edge dependencies remain unchanged.
 Run setup first because verification uses `--no-sync` to avoid hidden installations.
+The [local OMR guide](14-local-omr.md) covers printable templates, grading APIs,
+answer-key changes, and on-device timing checks. `make exam-template` explicitly
+selects the optional `print` group; ReportLab/Pillow are excluded from default
+Pi service installs and never imported by the runtime. Generated PDFs and
+synthetic 5MP fixtures live in ignored `templates/output/`.
 
 On the Pi, use `make edge-check-pi` to additionally require `rpicam-still` on PATH.
 The checker does not open the camera, create captures, or start an HTTP service.
@@ -89,8 +96,9 @@ Do not install `uvicorn[standard]` or GUI OpenCV extras without a demonstrated n
 
 ## Planned tooling
 
-Edge OMR scoring, local persistence, cloud sync, heavy AI microservices, frontend dashboards, and training notebooks will be implemented across subsequent milestones:
-- **Local Edge CV & OMR (Raspberry Pi):** Local OpenCV perspective warping, ROI slicing, and deterministic bubble grading in `edge/`, persisting to `edge/data/scanner_local.db` via standard library `sqlite3`.
+Local CV/OMR is implemented in Milestone 6. Persistence, cloud sync, heavy AI
+microservices, dashboards, and training notebooks follow:
+- **Local Persistence (Raspberry Pi):** Store scored submissions and images in `edge/data/scanner_local.db` via standard-library `sqlite3`; current grading retains only the latest result in memory.
 - **Cloud Persistence & Sync (Supabase):** Managed PostgreSQL schema and public Storage Bucket (`exam-scans`) with open RLS policies and public `anon` credentials (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), populated by the Pi's background sync client.
 - **Heavy AI Scoring Microservice (Hugging Face Spaces):** Containerized FastAPI service in `backend/` running ONNX Runtime / Optimum models (`TrOCR` handwriting OCR, `DeBERTa-v3` essay grading), managed with `uv` and tested with `pytest`.
 - **Model Training (Google Colab):** Jupyter notebooks in `notebooks/` leveraging free T4 GPUs for training, evaluation curves, and ONNX export.

@@ -13,6 +13,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
+from pydantic import ValidationError
 
 from edge_node.camera import (
     CameraError,
@@ -23,8 +24,16 @@ from edge_node.camera import (
     create_camera,
 )
 from edge_node.config import Settings
+from edge_node.grading import AlignmentError, grade_sheet, read_calibration
 from edge_node.indicators import Indicators
-from edge_node.quality import assess_quality
+from edge_node.layout import (
+    TEMPLATE_IDS,
+    GradeRequest,
+    LayoutError,
+    load_template,
+    resolve_key,
+)
+from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
 
 
@@ -71,13 +80,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             app.state.indicators.close()
 
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.7.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})
     )
     app.state.capture_lock = Lock()
     app.state.last_capture = None
+    app.state.latest_grade = None  # One bounded in-memory report + JPEG set.
     app.state.runtime = RuntimeStats()
     provider_lock = Lock()
     try:
@@ -151,7 +161,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     def capture_image(
-        *, preview: bool, sample: str | None, report_only: bool = False
+        *,
+        preview: bool,
+        sample: str | None,
+        report_only: bool = False,
+        grading_request: GradeRequest | None = None,
     ) -> Response:
         if not app.state.capture_lock.acquire(blocking=False):
             app.state.runtime.busy()
@@ -163,10 +177,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         outcome: Outcome = "internal_error"
         error_detail: str | None = None
         capture_id = uuid4().hex
-        operation = "preview" if preview else "quality" if report_only else "capture"
+        operation = (
+            "grade"
+            if grading_request is not None
+            else "preview"
+            if preview
+            else "quality"
+            if report_only
+            else "capture"
+        )
         app.state.runtime.begin(capture_id, operation)
         try:
             started = perf_counter()
+            if grading_request is not None:
+                template = load_template(grading_request.template_id)
+                answer_key = resolve_key(template, grading_request.answer_key)
+                calibration = read_calibration(settings.lens_calibration_path)
             if not preview:
                 app.state.indicators.show("checking", capture_id)
             image = get_camera().capture(preview=preview, sample=sample)
@@ -183,12 +209,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers["X-Demo-Sample"] = image.sample_id
             if not preview:
                 quality_started = perf_counter()
-                quality = assess_quality(image.jpeg, settings)
+                inspection = (
+                    inspect_quality(image.jpeg, settings)
+                    if grading_request is not None
+                    else None
+                )
+                quality = (
+                    inspection.report
+                    if inspection is not None
+                    else assess_quality(image.jpeg, settings)
+                )
                 outcome = "accepted" if quality.accepted else "rejected"
                 quality_ms = (perf_counter() - quality_started) * 1000
-                app.state.indicators.show(
-                    "accepted" if quality.accepted else "rejected", capture_id
-                )
+                if grading_request is None or not quality.accepted:
+                    app.state.indicators.show(
+                        "accepted" if quality.accepted else "rejected", capture_id
+                    )
                 report = {
                     "capture_id": capture_id,
                     "captured_at": datetime.now(UTC).isoformat(),
@@ -224,6 +260,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         status_code=422,
                         headers=headers,
                     )
+                if grading_request is not None:
+                    graded = grade_sheet(
+                        image.jpeg, template, answer_key, inspection, calibration
+                    )
+                    app.state.indicators.show("accepted", capture_id)
+                    report.update(
+                        {
+                            "grading": graded.report,
+                            "total_ms": round((perf_counter() - started) * 1000, 2),
+                            "indicators": app.state.indicators.snapshot(),
+                            "images": {
+                                name: f"/grade/{capture_id}/images/{name}"
+                                for name in graded.images
+                            },
+                        }
+                    )
+                    app.state.last_capture = report
+                    app.state.latest_grade = (report, graded.images)
+                    headers["X-Edge-Total-Ms"] = str(report["total_ms"])
+                    logger.bind(
+                        capture_id=capture_id,
+                        total_ms=report["total_ms"],
+                        warp_ms=graded.report["warp_ms"],
+                        grading_ms=graded.report["grading_ms"],
+                        objective_score=graded.report["objective_score"],
+                    ).info("Local objective grading completed")
+                    return JSONResponse(report, headers=headers)
+        except (LayoutError, ValidationError) as exc:
+            outcome = "client_error"
+            error_detail = str(exc)
+            if not preview:
+                app.state.indicators.show("error", capture_id)
+            raise HTTPException(
+                status_code=422, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
+        except AlignmentError as exc:
+            outcome = "rejected"
+            error_detail = str(exc)
+            app.state.indicators.show("rejected", capture_id)
+            raise HTTPException(
+                status_code=422, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
         except UnknownSampleError as exc:
             outcome = "client_error"
             error_detail = str(exc)
@@ -276,5 +354,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/quality", response_class=JSONResponse)
     def quality(sample: str | None = Query(default=None, max_length=64)) -> Response:
         return capture_image(preview=False, sample=sample, report_only=True)
+
+    @app.get("/templates")
+    def templates() -> JSONResponse:
+        try:
+            return JSONResponse(
+                {
+                    "templates": [
+                        load_template(item).model_dump() for item in TEMPLATE_IDS
+                    ]
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        except CameraError as exc:
+            raise HTTPException(
+                status_code=503, detail=str(exc), headers={"Cache-Control": "no-store"}
+            ) from exc
+
+    @app.post("/grade", response_class=JSONResponse)
+    def grade(
+        request: GradeRequest,
+        sample: str | None = Query(default=None, max_length=64),
+    ) -> Response:
+        return capture_image(preview=False, sample=sample, grading_request=request)
+
+    @app.get("/grade/latest")
+    def latest_grade() -> JSONResponse:
+        latest = app.state.latest_grade
+        if latest is None:
+            raise HTTPException(status_code=404, detail="No locally graded scan yet.")
+        return JSONResponse(latest[0], headers={"Cache-Control": "no-store"})
+
+    @app.get("/grade/{capture_id}/images/{name}")
+    def grading_image(capture_id: str, name: str) -> Response:
+        latest = app.state.latest_grade
+        if (
+            latest is None
+            or latest[0]["capture_id"] != capture_id
+            or name not in latest[1]
+        ):
+            raise HTTPException(
+                status_code=404, detail="Grading image is no longer available."
+            )
+        return Response(
+            latest[1][name],
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
 
     return app
