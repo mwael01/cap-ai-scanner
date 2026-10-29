@@ -49,7 +49,7 @@ resizing is needed on the Pi.
 
 Health and full-image reports also expose acceptance-indicator state. LED and
 passive-buzzer feedback has its own `INDICATOR_MODE`, independent of camera mode;
-the Pi currently uses simulated indicators. See the
+the Pi currently drives real LEDs with the buzzer explicitly disabled. See the
 [wiring and feedback guide](12-capture-indicators.md). GPIO driver failure degrades
 health separately from camera availability.
 

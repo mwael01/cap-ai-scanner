@@ -28,6 +28,7 @@ class Indicators:
         self, settings: Settings, *, pin_factory: Factory | None = None
     ) -> None:
         self.mode = settings.indicator_mode
+        self._buzzer_enabled = settings.buzzer_enabled
         self._pins = {
             "green_led": settings.green_led_pin,
             "red_led": settings.red_led_pin,
@@ -63,8 +64,9 @@ class Indicators:
             self._resources.append(self._green)
             self._red = LED(settings.red_led_pin, pin_factory=pin_factory)
             self._resources.append(self._red)
-            self._buzzer = TonalBuzzer(settings.buzzer_pin, pin_factory=pin_factory)
-            self._resources.append(self._buzzer)
+            if self._buzzer_enabled:
+                self._buzzer = TonalBuzzer(settings.buzzer_pin, pin_factory=pin_factory)
+                self._resources.append(self._buzzer)
             self._available = True
         except Exception as exc:
             self._fail(exc)
@@ -75,7 +77,7 @@ class Indicators:
             self._timer.cancel()
             self._timer = None
         self._tone = None
-        if self._available:
+        if self._available and self._buzzer_enabled:
             self._buzzer.stop()
 
     def _close_outputs(self) -> None:
@@ -110,7 +112,12 @@ class Indicators:
     def _play_note(self, generation: int, index: int) -> None:
         """Timer callbacks recheck generation under the lock before touching pins."""
         with self._lock:
-            if self._closed or not self._available or generation != self._generation:
+            if (
+                self._closed
+                or not self._available
+                or not self._buzzer_enabled
+                or generation != self._generation
+            ):
                 return
             try:
                 if index == len(SUCCESS_NOTES):
@@ -142,7 +149,7 @@ class Indicators:
                     self._red.on()
                 self._state = state
                 self._capture_id = capture_id
-                if state == "accepted":
+                if state == "accepted" and self._buzzer_enabled:
                     self._play_note(self._generation, 0)
                     if self._available:
                         self._success_tones_started += 1
@@ -158,6 +165,7 @@ class Indicators:
                 "green_on": self._available and self._state == "accepted",
                 "red_on": self._available and self._state in ("rejected", "error"),
                 "tone_playing": self._tone is not None,
+                "buzzer_enabled": self._buzzer_enabled,
                 "success_tones_started": self._success_tones_started,
                 "capture_id": self._capture_id,
                 "pins_bcm": self._pins.copy(),

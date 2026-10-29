@@ -21,8 +21,8 @@ Phase 4 adds measured sharpness, corner-marker, and lighting checks, quality
 rejection responses, and seven demo cases verified on the laptop and Pi. Physical
 camera calibration and grading accuracy remain unverified.
 Capture feedback now supports green/red LEDs and a passive-buzzer success chirp.
-The Pi uses simulated indicators until the buzzer wiring and physical outputs are
-verified.
+The Pi drives real acceptance LEDs on BCM24 (green) and BCM25 (red), confirmed by
+the user. The unmarked buzzer on BCM23 is disabled pending electrical identification.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
@@ -141,7 +141,7 @@ cap-ai-scanner/
 │   ├── 09-pi-camera-capture.md         # Capture/preview commands, settings, and Phase 2 results
 │   ├── 10-edge-service-and-demo-mode.md # HTTP endpoints, demo images, and fresh Pi deployment
 │   ├── 11-edge-image-quality.md        # Quality metrics, rejection cases, and Pi measurements
-│   └── 12-capture-indicators.md        # Green/red LEDs, passive buzzer, and simulated feedback
+│   └── 12-capture-indicators.md        # Real LED feedback, buzzer configuration, and wiring
 ├── edge/                              # Camera CLI, demo JPEGs, HTTP service, and boot unit
 ├── backend/                           # (Planned) FastAPI server, OpenCV, AI inference & SQLite (own pyproject.toml)
 ├── frontend/                          # (Planned) React + Vite + Tailwind + shadcn/ui web dashboard

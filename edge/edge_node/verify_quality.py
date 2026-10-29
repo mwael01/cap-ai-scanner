@@ -58,12 +58,19 @@ def verify(url: str) -> dict[str, object]:
     )
     indicator_mode = health.get("indicators", {}).get("mode", "disabled")
     tones_started = health.get("indicators", {}).get("success_tones_started", 0)
+    buzzer_enabled = health.get("indicators", {}).get("buzzer_enabled", True)
 
     def check_feedback(feedback: dict, accepted: bool, capture_id: str) -> None:
-        if indicator_mode != "mock":
+        if indicator_mode not in ("mock", "gpio"):
             return
-        require(feedback["mode"] == "mock", "Feedback mode changed")
-        require(feedback["available"], "Mock feedback is unavailable")
+        require(feedback["mode"] == indicator_mode, "Feedback mode changed")
+        require(feedback["available"], "Feedback is unavailable")
+        require(
+            feedback.get("buzzer_enabled", True) == buzzer_enabled,
+            "Buzzer mode changed",
+        )
+        if not buzzer_enabled:
+            require(not feedback["tone_playing"], "Disabled buzzer started playing")
         require(
             feedback["state"] == ("accepted" if accepted else "rejected"),
             "Feedback state disagrees with quality",
@@ -91,7 +98,7 @@ def verify(url: str) -> dict[str, object]:
             report["quality"]["accepted"] == (not reasons), f"{sample}: wrong decision"
         )
         require(report["capture_id"] == headers["x-capture-id"], f"{sample}: wrong ID")
-        tones_started += int(not reasons)
+        tones_started += int(not reasons and buzzer_enabled)
         check_feedback(report.get("indicators", {}), not reasons, report["capture_id"])
         status, body, headers, capture_trip = request(
             "POST", f"/capture?sample={sample}"
@@ -111,7 +118,7 @@ def verify(url: str) -> dict[str, object]:
                 f"{sample}: no reasons",
             )
         capture_id = headers["x-capture-id"]
-        tones_started += int(not reasons)
+        tones_started += int(not reasons and buzzer_enabled)
         status, body, _, _ = request("GET", f"/preview?sample={sample}")
         require(status == 200, f"{sample}: preview unavailable after capture")
         require(

@@ -1,8 +1,9 @@
 # Hardware Setup & Sensor Calibration Guide (`03-hardware-and-calibration.md`)
 
 For the green/red acceptance LEDs and passive buzzer, see the
-[indicator wiring guide](12-capture-indicators.md). Software is verified in
-simulated mode; buzzer specifications and physical wiring acceptance are pending.
+[indicator wiring guide](12-capture-indicators.md). The user confirmed physical
+LED operation on BCM24/25. The unmarked buzzer on BCM23 remains disabled until its
+electrical requirements and drive circuit are established.
 
 ## 1. Hardware Bill of Materials (BOM)
 

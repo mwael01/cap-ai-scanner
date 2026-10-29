@@ -320,6 +320,30 @@ class DemoApiTests(unittest.TestCase):
             self.assertEqual(health.json()["indicators"]["mode"], "gpio")
             self.assertIn("GPIO lost", health.json()["indicators"]["detail"])
 
+    def test_led_feedback_can_run_with_the_buzzer_disabled(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            mock_camera=True,
+            indicator_mode="mock",
+            green_led_pin=24,
+            red_led_pin=25,
+            buzzer_pin=23,
+            buzzer_enabled=False,
+        )
+        with TestClient(create_app(settings)) as client:
+            for sample, accepted in (("demo-perfect", True), ("demo-dark", False)):
+                report = client.post("/quality", params={"sample": sample}).json()
+                feedback = report["indicators"]
+                self.assertEqual(feedback["green_on"], accepted)
+                self.assertEqual(feedback["red_on"], not accepted)
+                self.assertFalse(feedback["buzzer_enabled"])
+                self.assertFalse(feedback["tone_playing"])
+                self.assertEqual(feedback["success_tones_started"], 0)
+                self.assertEqual(
+                    feedback["pins_bcm"], {"green_led": 24, "red_led": 25, "buzzer": 23}
+                )
+            self.assertEqual(client.get("/health").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

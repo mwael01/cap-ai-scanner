@@ -160,6 +160,35 @@ class IndicatorTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ValidationError):
                 Settings(_env_file=None, **values)
 
+    def test_disabled_buzzer_is_never_constructed_or_claimed_with_custom_led_pins(
+        self,
+    ) -> None:
+        factory = MockFactory(pin_class=MockPWMPin)
+        settings = Settings(
+            _env_file=None,
+            indicator_mode="mock",
+            green_led_pin=24,
+            red_led_pin=25,
+            buzzer_pin=23,
+            buzzer_enabled=False,
+        )
+        with patch("gpiozero.TonalBuzzer") as buzzer_constructor:
+            outputs = Indicators(settings, pin_factory=factory)
+            self.addCleanup(outputs.close)
+            self.assertTrue(outputs.snapshot()["available"])
+            outputs.show("accepted", "good")
+            self.assertTrue(factory.pin(24).state)
+            self.assertFalse(factory.pin(25).state)
+            self.assertFalse(outputs.snapshot()["buzzer_enabled"])
+            self.assertFalse(outputs.snapshot()["tone_playing"])
+            self.assertEqual(outputs.snapshot()["success_tones_started"], 0)
+            outputs.show("rejected", "bad")
+            self.assertFalse(factory.pin(24).state)
+            self.assertTrue(factory.pin(25).state)
+            self.assertEqual({pin.number for pin in factory.pins.values()}, {24, 25})
+            outputs.close()
+            buzzer_constructor.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     green_led_pin: int = Field(default=17, ge=2, le=27)
     red_led_pin: int = Field(default=27, ge=2, le=27)
     buzzer_pin: int = Field(default=18, ge=2, le=27)
+    buzzer_enabled: bool = True
     indicator_gpio_chip: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
