@@ -12,9 +12,20 @@ from threading import RLock
 from typing import Any
 from uuid import uuid4
 
-from edge_node.layout import GradeRequest, Template, load_template, resolve_key
+from edge_node.layout import (
+    CreateExamRequest,
+    GradeRequest,
+    Template,
+    load_template,
+    resolve_key,
+)
+from edge_node.roster_import import ImportStore
+from edge_node.student_models import StudentError
+from edge_node.student_progress import ProgressStore
+from edge_node.student_schema import migrate_v1, objective_definitions
+from edge_node.student_store import StudentStore
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE local_exams (
     id TEXT PRIMARY KEY,
@@ -85,13 +96,14 @@ def exam_snapshot(
     }
 
 
-class LocalStore:
+class LocalStore(StudentStore, ImportStore, ProgressStore):
     def __init__(self, path: Path, min_free_mb: int = 128) -> None:
         self.path = path
         self.min_free_mb = min_free_mb
         self._lock = RLock()
         self._initialized = False
         self._last_error: str | None = None
+        self._migration_backup: str | None = None
 
     def _raw_connection(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=0.25, isolation_level="IMMEDIATE")
@@ -112,7 +124,7 @@ class LocalStore:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with closing(self._raw_connection()) as db:
                     version = db.execute("PRAGMA user_version").fetchone()[0]
-                    if version not in (0, SCHEMA_VERSION):
+                    if version not in (0, 1, SCHEMA_VERSION):
                         raise StorageError(
                             f"Unsupported local database version: {version}"
                         )
@@ -132,7 +144,12 @@ class LocalStore:
                         db.executescript(
                             "BEGIN IMMEDIATE;"
                             + SCHEMA
-                            + f"PRAGMA user_version={SCHEMA_VERSION}; COMMIT;"
+                            + "PRAGMA user_version=1; COMMIT;"
+                        )
+                        version = 1
+                    if version == 1:
+                        self._migration_backup = str(
+                            migrate_v1(db, self.path, self.min_free_mb)
                         )
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
                 self._initialized = True
@@ -184,6 +201,7 @@ class LocalStore:
                 "free_mb": round(shutil.disk_usage(self.path.parent).free / 1024**2, 1),
                 "min_free_mb": self.min_free_mb,
                 "last_error": self._last_error,
+                "migration_backup": self._migration_backup,
                 "detail": None,
             }
         except (StorageError, OSError) as exc:
@@ -197,7 +215,9 @@ class LocalStore:
     @staticmethod
     def _insert_exam(db: sqlite3.Connection, exam: dict) -> None:
         db.execute(
-            "INSERT OR IGNORE INTO local_exams VALUES (?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO local_exams "
+            "(id,title,template_id,template_json,answer_key_json,created_at) "
+            "VALUES (?,?,?,?,?,?)",
             (
                 exam["id"],
                 exam["title"],
@@ -207,14 +227,52 @@ class LocalStore:
                 exam["created_at"],
             ),
         )
+        StudentStore.ensure_exam(db, exam)
 
-    def create_exam(self, template: Template, key: dict[str, str], title: str) -> dict:
+    def create_exam(
+        self,
+        template: Template,
+        key: dict[str, str],
+        title: str,
+        options: CreateExamRequest | None = None,
+    ) -> dict:
         self.require_capacity()
         exam = exam_snapshot(template, key, title)
         exam["id"] = uuid4().hex
-        with self.connection() as db, db:
+        if options is not None:
+            exam.update(
+                options.model_dump(
+                    include={
+                        "assessment_ref",
+                        "subject_ref",
+                        "due_at",
+                        "allow_points_change",
+                    }
+                )
+            )
+            active = objective_definitions(exam["template"], options.question_topics)
+            crops = {c.id: c for c in template.crops}
+            for written in options.written_questions:
+                if written.id not in crops or crops[written.id].kind == "student_id":
+                    raise StudentError(
+                        "Written question must refer to a handwriting crop"
+                    )
+                active.append(
+                    {
+                        "id": written.id,
+                        "kind": crops[written.id].kind,
+                        "max_points": written.max_points,
+                        "topics": options.question_topics.get(written.id, []),
+                    }
+                )
+            if len({q["id"] for q in active}) != len(active):
+                raise StudentError("Active question IDs must be unique")
+            if not set(options.question_topics) <= {q["id"] for q in active}:
+                raise StudentError("Topic labels must refer to active questions")
+            exam["active_questions"] = active
+        with self.write() as db:
             self._insert_exam(db, exam)
-        return exam
+        return self.get_exam(exam["id"])
 
     @staticmethod
     def _exam(row: sqlite3.Row) -> dict:
@@ -225,6 +283,9 @@ class LocalStore:
             "created_at": row["created_at"],
             "template": json.loads(row["template_json"]),
             "answer_key": json.loads(row["answer_key_json"]),
+            "assessment_ref": row["assessment_ref"],
+            "version_number": row["version_number"],
+            "active_questions": json.loads(row["active_questions_json"]),
         }
 
     def get_exam(self, exam_id: str) -> dict | None:
@@ -237,7 +298,10 @@ class LocalStore:
     def list_exams(self, limit: int, offset: int) -> dict:
         with self.connection() as db:
             rows = db.execute(
-                "SELECT id,title,template_id,created_at FROM local_exams "
+                """
+SELECT id, title, template_id, created_at, assessment_ref,
+version_number FROM local_exams
+"""
                 "ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
                 (limit + 1, offset),
             ).fetchall()
@@ -291,6 +355,7 @@ class LocalStore:
                         data,
                     ),
                 )
+            self.record_student_state(db, report, exam)
 
     def get_submission(self, submission_id: str | None = None) -> dict | None:
         with self.connection() as db:
@@ -308,11 +373,20 @@ class LocalStore:
         return None if row is None else json.loads(row[0])
 
     def list_submissions(
-        self, limit: int, before: int | None, exam_id: str | None
+        self,
+        limit: int,
+        before: int | None,
+        exam_id: str | None,
+        student_ref: str | None = None,
+        unassigned: bool = False,
     ) -> dict:
         sql = (
-            "SELECT sequence,id,exam_id,student_id,created_at,camera_mode,demo_sample,"
-            "objective_score,objective_max_score,needs_review,sync_status "
+            """
+SELECT sequence, id, exam_id, student_id, created_at, camera_mode,
+demo_sample,
+"""
+            "objective_score,objective_max_score,needs_review,sync_status,"
+            "student_ref,assignment_ref,identity_status,grading_status,revision "
             "FROM local_submissions WHERE 1=1"
         )
         args: list = []
@@ -322,6 +396,11 @@ class LocalStore:
         if exam_id is not None:
             sql += " AND exam_id = ?"
             args.append(exam_id)
+        if student_ref is not None:
+            sql += " AND student_ref=?"
+            args.append(student_ref)
+        if unassigned:
+            sql += " AND student_ref IS NULL"
         sql += " ORDER BY sequence DESC LIMIT ?"
         args.append(limit + 1)
         with self.connection() as db:
@@ -334,7 +413,9 @@ class LocalStore:
     def image(self, submission_id: str, name: str) -> bytes | None:
         with self.connection() as db:
             row = db.execute(
-                "SELECT jpeg,sha256 FROM local_images WHERE submission_id=? AND name=?",
+                """
+SELECT jpeg, sha256 FROM local_images WHERE submission_id=? AND name=?
+""",
                 (submission_id, name),
             ).fetchone()
         if row is None:

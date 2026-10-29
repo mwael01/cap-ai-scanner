@@ -324,7 +324,9 @@ class GradingApiTests(unittest.TestCase):
 
     def test_templates_expose_versioned_geometry_and_key_can_change(self) -> None:
         layouts = self.client.get("/templates").json()["templates"]
-        self.assertEqual({x["id"] for x in layouts}, {"a4-v1", "demo-v1"})
+        self.assertEqual(
+            {x["id"] for x in layouts}, {"a4-v1", "demo-v1", "a4-student-v1"}
+        )
         key = resolve_key(load_template("demo-v1"), None) | {"q1": "A"}
         report = self.client.post(
             "/grade", json={"template_id": "demo-v1", "answer_key": key}

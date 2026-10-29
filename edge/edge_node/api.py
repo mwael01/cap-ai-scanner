@@ -37,6 +37,8 @@ from edge_node.layout import (
 from edge_node.local_store import LocalStore, StorageError, UnknownExamError
 from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
+from edge_node.student_api import router as student_router
+from edge_node.student_models import StudentConflict, StudentError, StudentNotFound
 
 
 def system_telemetry() -> dict[str, object]:
@@ -82,7 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             app.state.indicators.close()
 
-    app = FastAPI(title="Cap AI Scanner Edge", version="0.8.0", lifespan=lifespan)
+    app = FastAPI(title="Cap AI Scanner Edge", version="0.9.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})
@@ -92,6 +94,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.store = LocalStore(settings.local_db_path, settings.local_min_free_mb)
     app.state.runtime = RuntimeStats()
     provider_lock = Lock()
+
+    @app.exception_handler(StudentError)
+    @app.exception_handler(StudentNotFound)
+    async def student_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        status = (
+            409
+            if isinstance(exc, StudentConflict)
+            else 404
+            if isinstance(exc, StudentNotFound)
+            else 422
+        )
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=status,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.exception_handler(StorageError)
     async def storage_error_handler(
@@ -212,6 +230,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     grading_request
                 )
                 calibration = read_calibration(settings.lens_calibration_path)
+                if grading_request.student_ref:
+                    app.state.store.student(grading_request.student_ref, active=True)
                 app.state.store.require_capacity()
             if not preview:
                 app.state.indicators.show("checking", capture_id)
@@ -284,12 +304,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     graded = grade_sheet(
                         image.jpeg, template, answer_key, inspection, calibration
                     )
+                    identity = app.state.store.resolve_identity(
+                        graded.identity, grading_request.student_ref
+                    )
                     report = {
                         **report,
                         "grading": graded.report,
                         "processing_ms": round((perf_counter() - started) * 1000, 2),
                         "exam_id": exam["id"],
                         "student_id": grading_request.student_id,
+                        "student_ref": identity.get("student_ref"),
+                        "identity": identity,
                         "storage": {"saved": True, "sync_status": "pending"},
                         "images": {
                             name: f"/grade/{capture_id}/images/{name}"
@@ -333,6 +358,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
                 detail=str(exc),
                 headers={"Cache-Control": "no-store", "Retry-After": "1"},
+            ) from exc
+        except (StudentError, StudentNotFound) as exc:
+            outcome = "client_error"
+            error_detail = str(exc)
+            app.state.indicators.show("error", capture_id)
+            status = (
+                409
+                if isinstance(exc, StudentConflict)
+                else 404
+                if isinstance(exc, StudentNotFound)
+                else 422
+            )
+            raise HTTPException(
+                status_code=status,
+                detail=str(exc),
+                headers={"Cache-Control": "no-store"},
             ) from exc
         except UnknownExamError as exc:
             outcome = "client_error"
@@ -457,9 +498,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=20, ge=1, le=100),
         before: int | None = Query(default=None, gt=0),
         exam_id: str | None = Query(default=None, pattern=r"^[0-9a-f]{32}$"),
+        student_ref: str | None = Query(default=None, pattern=r"^[0-9a-f]{32}$"),
+        unassigned: bool = False,
     ) -> JSONResponse:
         return JSONResponse(
-            app.state.store.list_submissions(limit, before, exam_id),
+            app.state.store.list_submissions(
+                limit, before, exam_id, student_ref, unassigned
+            ),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -486,8 +531,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def create_exam(request: CreateExamRequest) -> JSONResponse:
         try:
             template = load_template(request.template_id)
+            if not set(request.objective_points) <= {q.id for q in template.questions}:
+                raise StudentError(
+                    "Objective point overrides must use objective question IDs"
+                )
+            if any(not 0 < v <= 100 for v in request.objective_points.values()):
+                raise StudentError(
+                    "Question points must be greater than 0 and at most 100"
+                )
+            template = template.model_copy(
+                update={
+                    "questions": [
+                        q.model_copy(
+                            update={
+                                "points": request.objective_points.get(q.id, q.points)
+                            }
+                        )
+                        for q in template.questions
+                    ]
+                }
+            )
             key = resolve_key(template, request.answer_key)
-            exam = app.state.store.create_exam(template, key, request.title)
+            exam = app.state.store.create_exam(template, key, request.title, request)
         except LayoutError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except CameraError as exc:
@@ -503,4 +568,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Saved exam does not exist.")
         return JSONResponse(exam, headers={"Cache-Control": "no-store"})
 
+    app.include_router(student_router)
     return app

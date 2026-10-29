@@ -1,8 +1,8 @@
 # Implementation Roadmap and Phase Gates
 
 The capture-node phases, local CV/OMR, and SQLite persistence are implemented in
-mock mode. The agreed student foundation is Milestone 7.5, before expanded cloud
-synchronization, heavy AI, hosting, and dashboards.
+mock mode. Milestone 7.5 adds the implemented student foundation before cloud
+synchronization, heavy AI, hosting, and full dashboards.
 Each phase ends with verification evidence,
 updated documentation, and a focused local Git commit. Wait for the user's
 confirmation before starting the next phase; do not push commits unless requested.
@@ -19,7 +19,7 @@ confirmation before starting the next phase; do not push commits unless requeste
 | 5. Reliable operation | Recovery/error telemetry, endurance/burst checks, supervised restart and GPIO cleanup | Repeated captures and recovery tests pass | Passed in mock-camera / real-LED mode: 62 tests, 150 captures, burst, crash/stop recovery and reboot |
 | 6. Template and local CV/OMR | Printable A4 PDF, versioned ROIs, optional measured undistortion, local homography, objective scoring, crops and annotations | Synthetic scores and changed keys verified; Pi latency and memory measured | Passed in mock-camera / real-LED mode: 76 tests, 30 scans, p95 486.44 ms, peak 119.13 MiB, fresh-start and concurrent grading checks; [verification](14-local-omr.md) |
 | 7. Local persistence and offline mode | Atomic SQLite records/JPEGs, saved exam/key snapshots, manual student IDs, paginated history, disk-pressure handling | Offline grading, interrupted-write recovery, and data/image retention across restart/reboot | Passed in mock mode: 93 tests; restart/reboot persistence; 34 scans/204 verified images; repeated-run p95 750.65 ms. Cold first scan 1.21 s remains above target; [verification](15-local-persistence.md) |
-| 7.5. Student foundation | SQLite-v2 roster, classes/subjects, CSV preview/import, assignments, student QR/manual fallback, unassigned review, grading revisions and progress APIs | Migration preserves records/JPEGs; roster/import/QR/review/average scenarios and offline restart tests pass | Agreed specification only; implementation not started; [student plan](16-students-and-progress.md) |
+| 7.5. Student foundation | SQLite-v2 roster, classes/subjects, CSV preview/import, assignments, student QR/manual fallback, unassigned review, grading revisions and progress APIs | Migration preserves records/JPEGs; roster/import/QR/review/average scenarios and offline restart tests pass | Implemented and verified on host/Pi: schema-v2 migration, API/QR/progress tests and restart persistence; [evidence](17-student-foundation.md) |
 
 The user explicitly authorized Phase 3 with demo images after reformatting the Pi.
 Restore the edge environment and configure mock mode; do not resume physical camera
@@ -28,9 +28,9 @@ See [the quality verification record](11-edge-image-quality.md). Phase 5 was
 subsequently authorized and passed; see [the reliability record](13-edge-reliability.md).
 The user authorized Milestone 6 after reviewing the updated edge/cloud targets.
 The user subsequently authorized Milestone 7 and approved documentation of the
-student extension. This documentation step does not implement Milestone 7.5 or
-authorize a database migration. Wait for confirmation before implementing
-Milestone 7.5; cloud sync follows afterward. Synthetic images establish integration behavior,
+student extension, then authorized implementation of Milestone 7.5. The local
+student foundation is deployed with a verified schema-v2 migration. Cloud sync
+follows in Milestone 8. Synthetic images establish integration behavior,
 not optical calibration or model accuracy.
 The user also requested physical acceptance indicators and later identified the
 buzzer as TMB12A05 (active). Feedback must be brief, with both LEDs off afterward.

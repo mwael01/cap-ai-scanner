@@ -1,0 +1,72 @@
+"""Student QR generation and region-limited decoding; never infer identity from text."""
+
+import re
+
+import cv2
+import numpy as np
+
+from edge_node.layout import Template
+
+PREFIX = "cap-ai-scanner:student:v1:"
+
+
+def qr_image(student_ref: str, size: int = 204) -> np.ndarray:
+    if not re.fullmatch(r"[0-9a-f]{32}", student_ref):
+        raise ValueError(
+            "Student reference must be 32 lowercase hexadecimal characters"
+        )
+    params = cv2.QRCodeEncoder_Params()
+    params.correction_level = cv2.QRCodeEncoder_CORRECT_LEVEL_L
+    encoded = cv2.QRCodeEncoder_create(params).encode(PREFIX + student_ref)
+    # OpenCV already includes a small quiet zone; add enough white margin to
+    # retain at least four modules at the edge after nearest-neighbor scaling.
+    encoded = cv2.copyMakeBorder(encoded, 2, 2, 2, 2, cv2.BORDER_CONSTANT, value=255)
+    return cv2.resize(encoded, (size, size), interpolation=cv2.INTER_NEAREST)
+
+
+def read_identity(warped: np.ndarray, template: Template) -> dict:
+    if template.qr_zone is None:
+        return {"status": "missing", "student_ref": None}
+    gray = warped[template.qr_zone.slices()]
+    detector = cv2.QRCodeDetector()
+    found, values, points, _ = detector.detectAndDecodeMulti(gray)
+    if points is not None and len(points) > 1:
+        return {"status": "multiple", "student_ref": None}
+    value = values[0] if found and values else ""
+    if not value:
+        value, one_points, _ = detector.detectAndDecode(gray)
+        if one_points is not None:
+            points = one_points
+    if not value:
+        # A stricter finder-pattern tolerance avoids false horizontal runs
+        # for some valid payload masks after projective resampling.
+        detector.setEpsX(0.1)
+        detector.setEpsY(0.1)
+        value, stricter_points, _ = detector.detectAndDecode(gray)
+        if stricter_points is not None:
+            points = stricter_points
+    if not value:
+        # JPEG/projective resampling can blur one-module transitions. Retry
+        # only the tiny identity region, leaving OMR pixels untouched.
+        enlarged = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        value, _, _ = detector.detectAndDecode(enlarged)
+        if not value:
+            binary = cv2.adaptiveThreshold(
+                enlarged,
+                255,
+                cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv2.THRESH_BINARY,
+                31,
+                5,
+            )
+            value, _, _ = detector.detectAndDecode(binary)
+    if not value:
+        return {
+            "status": "unreadable" if points is not None else "missing",
+            "student_ref": None,
+        }
+    match = re.fullmatch(re.escape(PREFIX) + r"([0-9a-f]{32})", value)
+    return {
+        "status": "candidate" if match else "malformed",
+        "student_ref": match.group(1) if match else None,
+    }

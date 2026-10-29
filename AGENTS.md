@@ -38,7 +38,7 @@ This file provides essential architectural context, constraints, and coding conv
 ### 2.2 Cloud Services & Heavy AI Inference Tier
 - **Supabase Cloud (PostgreSQL + Storage Bucket):**
   - Project configured with **RLS disabled / public access** with the standard `anon` key.
-  - Planned tables also include students, classes, subjects, enrollments, logical assessments, assignments and grading/link history. See [the agreed student specification](docs/16-students-and-progress.md) for the SQLite/Supabase mapping; the deployed SQLite schema remains version 1 until Milestone 7.5.
+  - Local student tables (planned Supabase counterparts) include students, classes, subjects, enrollments, logical assessments, assignments and grading/link history. See [the agreed student specification](docs/16-students-and-progress.md) for the SQLite/Supabase mapping; the deployed SQLite schema is version 2 after Milestone 7.5.
   - Public Storage Bucket (`exam-scans`) holding `/raw/`, `/warped/`, `/crops/`, and `/annotated/` images synced from the edge.
 - **Hugging Face Spaces (Heavy AI Scoring Microservice):**
   - Runs inside `backend/` packaged as a containerized FastAPI application on Hugging Face Spaces.
@@ -64,7 +64,7 @@ Keep all code strictly organized inside these top-level directories:
    - Local CV engine (lens undistortion, ArUco homography warp, ROI slicer, visual overlay annotator).
    - Local AI OMR engine (pixel-density bubble and checkbox classification).
    - Local persistence layer (SQLite `scanner_local.db` or JSON store).
-   - Planned student roster/CSV import, assignments, student QR identification with manual fallback, unassigned review, and individual progress APIs (Milestone 7.5).
+   - Implemented student roster/CSV import, assignments, student QR identification with manual fallback, unassigned review, grading revisions, and individual progress APIs (Milestone 7.5).
    - Supabase sync client (uploads local records and images when online).
    - Physical hardware indicators (BCM24 green LED, BCM25 red LED, BCM23 buzzer support).
    - HTTP endpoints (`GET /health`, `GET /preview`, `POST /capture`, `POST /quality`, `GET /local-dashboard`) + Local Edge Preview Dashboard.
@@ -123,10 +123,10 @@ Whenever implementing or modifying features, ensure these exhibition requirement
 3. **Rubric & Dataset Traceability:** Model inference outputs must map clearly to the teacher's rubric criteria and produce constructive textual feedback for the student.
 4. **Teacher Usability & Analytics:** The dashboard must empower teachers with actionable classroom performance metrics (difficulty indices, error misconceptions) and frictionless exam creation.
 
-## 6. Agreed Student and Progress Requirements (Planned)
+## 6. Agreed Student and Progress Requirements
 
 The source of truth is [Students and Progress](docs/16-students-and-progress.md).
-Implement the roster foundation in Milestone 7.5 before expanding cloud sync.
+The local roster foundation is implemented in Milestone 7.5; expand cloud sync next.
 Keep stable internal student UUIDs separate from required school/teacher ID text
 and name; email is optional. Support CSV previewed updates, multiple groups and
 subjects, student QR sheets with manual fallback, and retained unassigned scans.
@@ -136,5 +136,5 @@ Progress uses the latest final attempt per logical exam and its approved grading
 revision. Use points-weighted totals; missing assignments count as zero only after
 their deadline or teacher closure. Pending submitted work is not missing. Keep
 teacher corrections with a reason and original grading history. Local and online
-interfaces must agree on these calculations. Preserve the deployed schema-v1
-records/images and existing verification evidence during the future migration.
+interfaces must agree on these calculations. Preserve schema-v2 records and the
+original report/image bytes, migration backups, and existing verification evidence.

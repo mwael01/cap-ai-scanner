@@ -41,9 +41,10 @@ To ensure the team delivers a **100% functional, testable, reliable, and high-sc
 
 ### 2.4 Cloud Infrastructure & Dual Web Dashboards
 
-The [student specification](16-students-and-progress.md) is the agreed extension
-to both dashboards and databases. Milestone 7 currently stores free-text IDs;
-the student foundation, QR templates, and proposed schema v2 remain planned.
+The [student specification](16-students-and-progress.md) extends both dashboards
+and databases. [Milestone 7.5](17-student-foundation.md) implements the local
+student foundation, QR template, and schema v2. Supabase synchronization and full
+dashboard tools remain planned.
 
 - **Zero-Friction Cloud Persistence & Sync (Supabase):**
   - **PostgreSQL Database:** Stores students, groups/subjects, memberships, logical exams and immutable key versions, assignments, submissions, grading/link history, rubrics and calibration metrics. SQLite mirrors the student relationships for offline work.

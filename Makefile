@@ -3,7 +3,7 @@ EDGE_URL ?= http://localhost:8001
 CAPTURES ?= 100
 GRADING_CAPTURES ?= 30
 
-.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality edge-verify-reliability edge-verify-grading edge-verify-persistence exam-template demo-images check test
+.PHONY: help edge-setup edge-setup-gpio edge-check edge-check-pi edge edge-mock edge-capture edge-preview edge-capture-test edge-verify-quality edge-verify-reliability edge-verify-grading edge-verify-persistence edge-verify-students exam-template demo-images check test
 
 help:
 	@echo "make edge-setup     Install locked edge dependencies and development tools"
@@ -20,6 +20,7 @@ help:
 	@echo "make edge-verify-reliability EDGE_URL=http://<pi-ip>:8001 CAPTURES=100  Run mock endurance/busy checks"
 	@echo "make edge-verify-grading EDGE_URL=http://<pi-ip>:8001 GRADING_CAPTURES=30  Check local OMR and timing"
 	@echo "make edge-verify-persistence EDGE_URL=http://<pi-ip>:8001  Save and verify synthetic offline records"
+	@echo "make edge-verify-students EDGE_URL=http://<pi-ip>:8001  Verify roster/import/review/progress APIs"
 	@echo "make exam-template  Generate printable A4 PDF/PNG and synthetic grading fixtures"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
@@ -65,6 +66,9 @@ edge-verify-grading:
 
 edge-verify-persistence:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_persistence --url "$(EDGE_URL)"
+
+edge-verify-students:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_students --url "$(EDGE_URL)"
 
 exam-template:
 	cd edge && $(UV) run --locked --group print python ../templates/generate_exam.py

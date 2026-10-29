@@ -42,11 +42,12 @@ saves, repeated-run processing p95 was **751 ms** and peak memory **118 MiB**.
 The first cold scan after reboot took **1.21 s**, exceeding the local one-second
 target; cold-start performance remains an integration item.
 
-The agreed next foundation is **Milestone 7.5: student rosters and progress**,
-before cloud synchronization. Its specification covers names/school IDs/optional
-emails, CSV imports, multiple classes and subjects, student QR sheets, teacher
-review, and individual progress in both dashboards. This is a documented target;
-the roster, schema-v2 migration, and dashboard features are not implemented yet.
+**Milestone 7.5 adds the student foundation:** canonical student profiles, multiple
+classes/subjects, CSV preview/import, exam assignments, QR sheets/manual selection,
+unassigned review, teacher grading revisions, and individual progress APIs.
+Schema v2 preserves the original reports and JPEGs. Full local/online dashboard
+tools and Supabase synchronization remain later milestones. Use the Pi's
+[`/docs`](http://192.168.0.144:8001/docs) to exercise the new APIs now.
 
 - [Current phase plan](docs/06-roadmap-and-stages.md)
 - [Pi setup and verification](docs/08-pi-setup.md)
@@ -58,6 +59,7 @@ the roster, schema-v2 migration, and dashboard features are not implemented yet.
 - [Printable template and local OMR](docs/14-local-omr.md)
 - [Offline SQLite persistence and history](docs/15-local-persistence.md)
 - [Agreed student, roster, and progress specification](docs/16-students-and-progress.md)
+- [Student foundation: APIs, printing and verification](docs/17-student-foundation.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.

@@ -2,10 +2,10 @@
 
 > Edge capture, quality checks, indicators, local CV/OMR, and SQLite persistence are implemented. Successful grades, exam/key snapshots, student IDs, and JPEGs survive restarts and reboot. See [local OMR](14-local-omr.md) and [offline persistence](15-local-persistence.md) for current contracts and measured limits. Cloud sync, heavy AI, and dashboards remain later milestones; physical-camera calibration remains deferred.
 
-> [Student rosters and progress](16-students-and-progress.md) are an agreed,
-> unimplemented extension. Milestone 7.5 will add the local student foundation and
-> schema-v2 migration before cloud sync; Milestones 8, 10 and 11 will mirror it in
-> Supabase and both dashboards. Current student IDs are still free-text fields.
+> [Student rosters and progress](17-student-foundation.md) are implemented locally
+> through schema v2 and API/print workflows. Legacy free-text IDs remain preserved
+> alongside nullable canonical references. Milestones 8, 10 and 11 add Supabase
+> synchronization and the full local/online dashboard tools.
 
 ---
 
@@ -175,7 +175,8 @@ design targets; implemented measurements are in [the OMR guide](14-local-omr.md)
 
 ### 5.1 Local SQLite Schema on Raspberry Pi (`scanner_local.db`)
 
-The implemented schema is versioned in `edge/edge_node/local_store.py`:
+The original capture tables remain in `edge/edge_node/local_store.py`; the
+additive schema-v2 migration is in `edge/edge_node/student_schema.py`:
 
 - `local_exams`: immutable title, template/layout JSON, answer-key JSON and creation time.
 - `local_submissions`: monotonic sequence, stable capture ID, exam/student references,
@@ -198,9 +199,9 @@ alongside submissions, answers, calibration logs and image storage references.
 Use the same stable IDs locally/cloud-side and indexed foreign keys. Preserve
 the existing public/no-login/no-RLS application-table requirement.
 
-### 5.3 Proposed student foundation (Milestone 7.5)
+### 5.3 Implemented student foundation (Milestone 7.5)
 
-SQLite schema v1 above remains deployed. Proposed v2 adds canonical students,
+SQLite schema v2 adds canonical students,
 classes, subjects, enrollments, assessments, assignments and grading/link history.
 The existing immutable `local_exams` rows remain exam versions under logical
 assessments; public exam/capture IDs and original reports/JPEGs remain unchanged.
@@ -212,6 +213,8 @@ grading revision. Use points weighting and missing zeros after deadline/closure.
 Class changes do not rewrite assignment audiences; pending work and unavailable
 local history must not become false missing zeros. Exact fields, planned
 interfaces, migration steps and acceptance scenarios are in the student spec.
+The [implementation record](17-student-foundation.md) lists callable APIs and
+verified limits.
 
 ---
 

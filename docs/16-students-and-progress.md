@@ -1,10 +1,11 @@
 # Students, Rosters, and Progress Tracking
 
-**Status: agreed specification; not implemented.** This document extends the
-requirements and implementation plan after Milestone 7. The running Pi still uses
-SQLite schema version 1 and optional free-text submission student IDs. No roster,
-QR identification, student dashboard, or migration is deployed by this documentation
-change. [Milestone 7 evidence](15-local-persistence.md) remains valid.
+**Status: Milestone 7.5 local foundation implemented.** SQLite schema v2,
+roster/CSV APIs, assignments, student QR sheets, identity review, grading revisions,
+and progress calculations are deployed on the Pi. See [implementation and
+verification](17-student-foundation.md) for current commands and evidence.
+Supabase synchronization and the full local/online dashboard tools remain later
+milestones. [Milestone 7 evidence](15-local-persistence.md) remains valid.
 
 ## 1. Agreed requirements and boundaries
 
@@ -36,8 +37,9 @@ or scores. Correcting a school ID or student name must not detach earlier grades
 
 ## 2. Matching SQLite and Supabase data models
 
-The following is a **proposed SQLite version 2 / Supabase schema specification**,
-not executable DDL. SQLite uses `local_` table prefixes; Supabase uses the names
+The following is the shared **SQLite version 2 / planned Supabase specification**.
+Executable local DDL is in `edge/edge_node/student_schema.py`; Supabase DDL ships
+in Milestone 8. SQLite uses `local_` table prefixes; Supabase uses the names
 below. New entity IDs are generated client-side as UUIDs for offline creation:
 32-character hexadecimal text locally, the equivalent `uuid` in Postgres. Keep
 all existing exam/capture IDs and image hashes unchanged.
@@ -258,7 +260,8 @@ missing-zero result. Offline views represent the last complete known snapshot,
 not a claim that they contain later online edits. A conflict is visible in both
 interfaces and is resolved against the current server revision when connected.
 
-Minimum **planned**, not currently callable, interfaces:
+Shared interface contract (local roster/import/assignment/review/progress APIs
+are implemented; online equivalents, sync conflicts and rich reports are planned):
 
 | Capability | Local API proposal | Online equivalent |
 | --- | --- | --- |
@@ -279,12 +282,11 @@ configure live Supabase resources or introduce email sending.
 
 ## 7. Delivery stages and acceptance
 
-- **Current documentation step:** update scope, architecture, UI requirements,
-  schema design, agent guidelines and roadmap together. No application/migration
-  code, database changes, new packages, deployment, or new test-pass claims.
-- **Milestone 7.5:** implement the student foundation, schema-v2 migration, roster
+- **Completed documentation step:** agreed scope, architecture, UI requirements,
+  schema design, agent guidelines and roadmap.
+- **Milestone 7.5 (implemented):** student foundation, schema-v2 migration, roster
   and CSV APIs, assignments, QR template/reader, review history and progress logic.
-  Verify through APIs and printable artifacts before cloud integration.
+  [Verification and API usage](17-student-foundation.md) cover the local release.
 - **Milestone 8:** create matching Supabase schema and bidirectional sync, including
   manual conflict resolution and metadata coverage; keep JPEG upload support.
 - **Milestone 9:** integrate heavy scoring/regrading with the same active-question,

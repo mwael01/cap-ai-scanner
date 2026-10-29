@@ -12,6 +12,7 @@ from pydantic import Field, ValidationError, model_validator
 from edge_node.camera import CAPTURE_SIZE, CameraError
 from edge_node.layout import Schema, Template
 from edge_node.quality import QualityInspection, page_quad
+from edge_node.student_identity import read_identity
 
 UNMARKED_MAX = 0.08
 MARKED_MIN = 0.30
@@ -62,6 +63,7 @@ def jpeg(pixels: np.ndarray) -> bytes:
 class GradedSheet:
     report: dict
     images: dict[str, bytes]
+    identity: dict
 
 
 def warp_sheet(
@@ -123,6 +125,9 @@ def grade_sheet(
     started = perf_counter()
     warped, alignment_error = warp_sheet(data, template, inspection, calibration)
     warp_ms = (perf_counter() - started) * 1000
+    qr_started = perf_counter()
+    identity = read_identity(warped, template)
+    qr_ms = (perf_counter() - qr_started) * 1000
     grading_started = perf_counter()
     answers = []
     for question in template.questions:
@@ -275,9 +280,11 @@ def grade_sheet(
             "max_alignment_error_px": alignment_error,
             "mark_thresholds": {"unmarked_max": UNMARKED_MAX, "marked_min": MARKED_MIN},
             "warp_ms": round(warp_ms, 2),
+            "qr_ms": round(qr_ms, 2),
             "grading_ms": round(grading_ms, 2),
             "ocr_ms": 0.0,
             "annotation_ms": round((perf_counter() - annotation_started) * 1000, 2),
         },
         images=images,
+        identity=identity,
     )

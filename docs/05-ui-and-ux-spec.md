@@ -1,7 +1,7 @@
 # User Interface & Experience Specification (`05-ui-and-ux-spec.md`)
 
 > Target UI specification: neither dashboard is implemented yet. The current Pi
-> APIs and schema-v1 persistence are documented in [Milestone 7](15-local-persistence.md).
+> APIs and schema-v2 student persistence are documented in [Milestone 7.5](17-student-foundation.md).
 > [Students and Progress](16-students-and-progress.md) defines the agreed roster,
 > identification, import, assignment and reporting behavior for both dashboards.
 
@@ -237,7 +237,6 @@ complete known metadata snapshot. Unknown or partially downloaded data is not a
 zero. Local edits survive restart and synchronize later with teacher-resolved
 conflicts. The student page and CSV/PDF reports identify their data freshness.
 
-The schema-v2/APIs/QR foundation is Milestone 7.5, sync is Milestone 8, and these
-dashboard flows ship in Milestones 10 and 11. None are deployed by the current
-documentation update. Keep the measured 1.21 s first-scan timing miss visible in
+The schema-v2/APIs/QR foundation is implemented in Milestone 7.5. Sync remains
+Milestone 8; these full dashboard flows remain Milestones 10 and 11. Keep the measured 1.21 s first-scan timing miss visible in
 telemetry; sub-second UI/scan timing remains a target pending integration.

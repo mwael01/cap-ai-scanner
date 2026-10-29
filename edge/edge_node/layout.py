@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from edge_node.camera import CameraError
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[2] / "templates"
-TEMPLATE_IDS = ("a4-v1", "demo-v1")
+TEMPLATE_IDS = ("a4-v1", "demo-v1", "a4-student-v1")
 
 
 class LayoutError(ValueError):
@@ -76,6 +76,7 @@ class Template(Schema):
     markers: dict[str, Box]
     questions: list[Question] = Field(min_length=1, max_length=30)
     crops: list[Crop] = Field(max_length=10)
+    qr_zone: Box | None = None
 
     @model_validator(mode="after")
     def bounded_geometry(self) -> "Template":
@@ -86,6 +87,8 @@ class Template(Schema):
             raise ValueError("Question and crop IDs must be unique")
         boxes = list(self.markers.values()) + [q.bbox for q in self.questions]
         boxes += [c.bbox for c in self.crops]
+        if self.qr_zone is not None:
+            boxes.append(self.qr_zone)
         for question in self.questions:
             for option in question.options:
                 boxes.extend([option.sample, option.outline])
@@ -99,15 +102,28 @@ class Template(Schema):
             b.x + b.width > self.width or b.y + b.height > self.height for b in boxes
         ):
             raise ValueError("ROI must stay within the normalized page")
+        if self.qr_zone is not None:
+            q = self.qr_zone
+            reserved = [b for b in boxes if b is not q]
+            for b in reserved:
+                pad = 20 if b in self.markers.values() else 0
+                if (
+                    q.x < b.x + b.width + pad
+                    and q.x + q.width > b.x - pad
+                    and q.y < b.y + b.height + pad
+                    and q.y + q.height > b.y - pad
+                ):
+                    raise ValueError("Student QR overlaps a marker quiet zone or ROI")
         return self
 
 
 class GradeRequest(Schema):
     # Explicit selection; identical marker IDs cannot identify an exam/answer key.
-    template_id: Literal["a4-v1", "demo-v1"] | None = None
+    template_id: Literal["a4-v1", "demo-v1", "a4-student-v1"] | None = None
     answer_key: dict[str, str] | None = None
     exam_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     student_id: str | None = Field(default=None, min_length=1, max_length=64)
+    student_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
     @model_validator(mode="after")
     def select_exam(self) -> "GradeRequest":
@@ -122,16 +138,46 @@ class GradeRequest(Schema):
         return self
 
 
+class WrittenQuestion(Schema):
+    id: str = Field(pattern=r"^q[0-9]{1,3}$")
+    max_points: float = Field(gt=0, le=100)
+
+
 class CreateExamRequest(Schema):
     title: str = Field(min_length=1, max_length=120)
-    template_id: Literal["a4-v1", "demo-v1"]
+    template_id: Literal["a4-v1", "demo-v1", "a4-student-v1"]
     answer_key: dict[str, str]
+    assessment_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    subject_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    due_at: str | None = None
+    objective_points: dict[str, float] = Field(default_factory=dict, max_length=30)
+    written_questions: list[WrittenQuestion] = Field(
+        default_factory=list, max_length=10
+    )
+    question_topics: dict[str, list[str]] = Field(default_factory=dict, max_length=100)
+    allow_points_change: bool = False
 
     @model_validator(mode="after")
     def nonblank_title(self) -> "CreateExamRequest":
         self.title = self.title.strip()
         if not self.title:
             raise ValueError("Exam title cannot be blank")
+        if self.due_at is not None:
+            from datetime import UTC, datetime
+
+            value = datetime.fromisoformat(self.due_at.replace("Z", "+00:00"))
+            if value.tzinfo is None:
+                raise ValueError("Due time requires a timezone")
+            self.due_at = value.astimezone(UTC).isoformat()
+        for topics in self.question_topics.values():
+            if len(topics) > 20 or any(not t.strip() or len(t) > 80 for t in topics):
+                raise ValueError(
+                    "Use at most 20 nonblank topic labels of up to 80 characters"
+                )
+        self.question_topics = {
+            key: list(dict.fromkeys(t.strip() for t in topics))
+            for key, topics in self.question_topics.items()
+        }
         return self
 
 
