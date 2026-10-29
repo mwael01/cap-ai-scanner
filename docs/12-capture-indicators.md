@@ -11,7 +11,7 @@ suitable driver is connected. The camera continues to use demo images.
 | Result | LED | Sound when buzzer enabled | Duration |
 | --- | --- | --- | --- |
 | Accepted image | Green pulse | One beep, synchronized with green | 250 ms, then all off |
-| Rejected image or capture error | Two red pulses | Two beeps, synchronized with red | 150 ms on, 120 ms off, 150 ms on, then all off |
+| Rejected image or capture error | Red pulse | One beep, synchronized with red | 250 ms, then all off |
 | Idle, checking, preview, or health poll | Both off, except an already running result pattern | No new sound | No persistent light |
 
 Green and red never intentionally light together. Each illuminated phase starts
@@ -22,6 +22,10 @@ cancels any old pattern; stale timer callbacks cannot restore an old output.
 Shutdown cancels feedback, switches outputs off, and releases the GPIO resources.
 The systemd stop hook also resets enabled native pins to low inputs with pull-down
 bias after graceful exit or crash; see [Phase 5 recovery](13-edge-reliability.md).
+Acceptance, rejection, and processing errors now use the same single-pulse clock:
+**250 ms on**, then off. This replaces the earlier two-pulse rejection pattern at
+the user's request for equal LED on-time. Linux timer scheduling can add small
+timing variation; the configured durations are identical.
 
 `POST /capture` and `POST /quality` trigger feedback. Preview and health polling
 never start or extend a pattern. Busy requests leave the current operation alone.
@@ -182,6 +186,30 @@ feedback, not waiting for its completion.
 Camera hardware acceptance and audible buzzer verification with its driver remain
 pending. [Phase 5 recovery/load checks](13-edge-reliability.md) have since passed
 with the buzzer disabled.
+
+## Equal-duration feedback verification — 2026-10-29
+
+The user's example selected `sample=demo-perfect` and saved its response over a
+file named `demo-blurry.jpg`. Green is correct for that input; saving a different
+filename does not change the checked pixels. The deployed perfect/blurry files
+were checked against repository hashes and already matched. See the
+[safe quality-check commands](11-edge-image-quality.md#select-the-input-sample-and-keep-downloads-outside-the-fixture-directory).
+
+The controller now shares one **250 ms** pulse pattern across accepted, rejected,
+and error states. **77 tests pass on both development machine and Pi**, including
+pixel-based quality decisions despite a misleading filename, identical pulse
+durations, automatic all-off, cancellation, and callback-error cleanup. Ruff
+lint/format checks pass on both machines. All seven deployed quality cases pass.
+
+Read-only `pinctrl` sampling during three accepted and three rejected captures
+observed mean on-time estimates of **248.53 ms green** and **256.96 ms red**.
+Sampling bounds were approximately ±13 ms and included 250 ms for every pulse;
+these are approximate GPIO-level observations, not precision optical timings.
+The configured durations are identical, with normal Linux scheduling variation.
+Perfect captures returned 200; blurry captures returned 422. No opposite-color
+output was high during a pulse, GPIO24/25 finished low, and GPIO23 remained an
+input. Evidence is in ignored
+`edge/data/indicator-verification/equal-pulses-native.json`.
 
 ## Primary references
 

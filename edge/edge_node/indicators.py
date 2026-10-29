@@ -15,8 +15,7 @@ if TYPE_CHECKING:
 
 FeedbackState = Literal["idle", "checking", "accepted", "rejected", "error"]
 # LED and buzzer share the same phase clock. Both go off when the pattern ends.
-SUCCESS_PATTERN = ((True, 0.25),)
-FAILURE_PATTERN = ((True, 0.15), (False, 0.12), (True, 0.15))
+FEEDBACK_PATTERN = ((True, 0.25),)  # Equal on-time for accepted/rejected/error.
 
 
 class Indicators:
@@ -142,9 +141,7 @@ class Indicators:
             if self._closed or not self._available or generation != self._generation:
                 return
             try:
-                pattern = (
-                    SUCCESS_PATTERN if self._state == "accepted" else FAILURE_PATTERN
-                )
+                pattern = FEEDBACK_PATTERN
                 self._all_off()
                 if index == len(pattern):
                     self._feedback_active = False

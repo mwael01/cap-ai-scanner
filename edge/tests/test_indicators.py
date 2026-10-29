@@ -87,22 +87,20 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(status["success_tones_started"], 1)
         self.assertEqual(status["failure_tones_started"], 0)
 
-    def test_failure_has_two_synchronized_red_beeps_with_a_silent_gap(self) -> None:
+    def test_failure_flashes_red_for_the_same_duration_as_success(self) -> None:
+        self.indicators.show("accepted", "scan-1")
+        success_duration = self.timers[-1].interval
+        self.timers[-1].fire()
         self.indicators.show("rejected", "scan-2")
         self.assert_outputs(False, True, True)
-        self.assertEqual(self.timers[-1].interval, 0.15)
-        self.timers[-1].fire()
-        self.assert_outputs(False, False, False)
-        self.assertTrue(self.indicators.snapshot()["feedback_active"])
-        self.assertEqual(self.timers[-1].interval, 0.12)
-        self.timers[-1].fire()
-        self.assert_outputs(False, True, True)
+        self.assertEqual(self.timers[-1].interval, success_duration)
+        self.assertEqual(success_duration, 0.25)
         self.timers[-1].fire()
         self.assert_outputs(False, False, False)
         status = self.indicators.snapshot()
         self.assertFalse(status["feedback_active"])
         self.assertEqual(status["state"], "rejected")
-        self.assertEqual(status["success_tones_started"], 0)
+        self.assertEqual(status["success_tones_started"], 1)
         self.assertEqual(status["failure_tones_started"], 1)
 
     def test_new_result_cancels_the_previous_pattern_and_ignores_old_callbacks(
@@ -137,8 +135,8 @@ class IndicatorTests(unittest.TestCase):
         self.assert_outputs(False, False, False)
         self.indicators.show("error", "new")
         self.assert_outputs(False, True, True)
-        for _ in range(3):
-            self.timers[-1].fire()
+        self.assertEqual(self.timers[-1].interval, 0.25)
+        self.timers[-1].fire()
         self.assert_outputs(False, False, False)
 
     def test_shutdown_turns_outputs_off_and_stale_timer_is_harmless(self) -> None:
@@ -164,8 +162,7 @@ class IndicatorTests(unittest.TestCase):
 
     def test_callback_failure_turns_everything_off(self) -> None:
         self.indicators.show("rejected", "scan")
-        self.timers[-1].fire()  # Silent gap before the second red/beep pulse.
-        with patch.object(self.indicators._red, "on", side_effect=OSError("pin lost")):
+        with patch.object(self.indicators, "_all_off", side_effect=OSError("pin lost")):
             self.timers[-1].fire()
         self.assertFalse(self.indicators.snapshot()["available"])
         self.assert_outputs(False, False, False)
@@ -210,12 +207,12 @@ class IndicatorTests(unittest.TestCase):
         ):
             outputs = Indicators(settings, pin_factory=factory)
             self.addCleanup(outputs.close)
-            for state, phases in (("accepted", 1), ("rejected", 3)):
+            for state in ("accepted", "rejected"):
                 outputs.show(state, state)
                 self.assertTrue(outputs.snapshot()["feedback_active"])
                 self.assertFalse(outputs.snapshot()["tone_playing"])
-                for _ in range(phases):
-                    self.timers[-1].fire()
+                self.assertEqual(self.timers[-1].interval, 0.25)
+                self.timers[-1].fire()
                 self.assertFalse(factory.pin(24).state)
                 self.assertFalse(factory.pin(25).state)
                 self.assertFalse(outputs.snapshot()["feedback_active"])

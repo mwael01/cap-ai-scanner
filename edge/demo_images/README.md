@@ -17,11 +17,19 @@ full captures are decoded at half resolution in grayscale for quality checks.
 
 Every image is labeled synthetic. These files are integration fixtures, not student
 records, handwriting examples, calibrated camera output, or AI accuracy evidence.
-The HTTP API does not grade them. Changing a sample changes the returned image bytes.
+`/capture` and `/quality` check image quality independently of answer correctness.
+`/grade` separately scores objective answers using the `demo-v1` layout. Changing
+a sample changes the returned image bytes.
 `POST /capture` returns the original JPEG only when its measured quality passes;
 otherwise it returns 422 JSON. `POST /quality` returns measurements for any sample,
 and `GET /preview` remains available regardless of quality. See
 [the quality guide](../../docs/11-edge-image-quality.md) for provisional thresholds.
+
+Save curl downloads under `/tmp/` or `edge/data/`, outside this fixture directory.
+`sample=demo-perfect` checks perfect pixels even if `-o` names the output
+`demo-blurry.jpg`; writing over that file replaces the blurry test fixture and
+changes what subsequent requests measure. The server does not infer blur from
+filenames. The quality guide includes safe acceptance/rejection commands.
 
 To add your own authorized JPEG samples, add a unique catalog entry with `id`,
 `label`, `capture`, and `preview`. IDs use lowercase letters, digits, `_`, and `-`;

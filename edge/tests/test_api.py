@@ -72,6 +72,34 @@ class DemoApiTests(unittest.TestCase):
             images.append(response.content)
         self.assertEqual(len(set(images)), 3)
 
+    def test_quality_measures_pixels_even_with_a_misleading_sample_filename(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "demo_images"
+            shutil.copytree(EDGE_ROOT / "demo_images", root)
+            blurry_path = root / "demo-blurry.jpg"
+            original_blurry = blurry_path.read_bytes()
+            perfect = (root / "demo-perfect.jpg").read_bytes()
+            settings = Settings(_env_file=None, mock_camera=True, mock_image_dir=root)
+            with TestClient(create_app(settings)) as client:
+                rejected = client.post("/capture?sample=demo-blurry")
+                self.assertEqual(rejected.status_code, 422)
+                self.assertIn("blurry", rejected.json()["quality"]["reasons"])
+                # Reproduce saving a perfect capture over the blurry fixture.
+                blurry_path.write_bytes(perfect)
+                accepted = client.post("/capture?sample=demo-blurry")
+                self.assertEqual(accepted.status_code, 200)
+                self.assertEqual(accepted.content, perfect)
+                self.assertEqual(accepted.headers["x-quality-accepted"], "true")
+                blurry_path.write_bytes(original_blurry)
+                restored = client.post("/capture?sample=demo-blurry")
+                self.assertEqual(restored.status_code, 422)
+                self.assertLess(
+                    restored.json()["quality"]["sharpness"],
+                    float(accepted.headers["x-sharpness"]),
+                )
+
     def test_unknown_and_path_like_samples_are_rejected(self) -> None:
         for sample in ("not-a-sample", "../../etc/passwd"):
             response = self.client.post("/capture", params={"sample": sample})

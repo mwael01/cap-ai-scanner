@@ -109,6 +109,32 @@ active because it checks the latest capture ID. It saves a detailed report under
 ignored `edge/data/phase4-verification/report.json`. Regenerate synthetic fixtures
 only on the laptop with `make demo-images`.
 
+### Select the input sample and keep downloads outside the fixture directory
+
+`sample=demo-perfect` selects the perfect image. Curl's `-o` only chooses where
+the response is saved on the client; it does not change the image being checked.
+Saving that response as `edge/demo_images/demo-blurry.jpg` overwrites the blurry
+fixture with sharp pixels. A subsequent check of that file should then pass:
+quality decisions are measured from pixels, not inferred from the sample name.
+
+Use these commands on the Pi to test both decisions without modifying fixtures:
+
+```bash
+# Accepted JPEG: HTTP 200, green LED for 250 ms.
+curl -fsS -X POST 'http://localhost:8001/capture?sample=demo-perfect' \
+  -o /tmp/scanner-perfect.jpg
+# Rejection JSON: HTTP 422, red LED for the same 250 ms.
+# Omit -f here so curl prints the expected rejection body.
+curl -sS -w '\nHTTP %{http_code}\n' -X POST \
+  'http://localhost:8001/capture?sample=demo-blurry'
+```
+
+`POST /quality?sample=demo-blurry` is another way to inspect measurements without
+downloading a JPEG; its HTTP status is 200 with `quality.accepted=false`.
+Both red and green now use a single **250 ms** pulse, then switch off. A regression
+test overwrites and restores a fixture in a temporary directory to confirm that
+sharp/blurry decisions follow its actual pixels even when its filename is misleading.
+
 ## Verification record — 2026-10-29
 
 Ruff lint/format and all **35 tests passed on both laptop and Pi**, including real

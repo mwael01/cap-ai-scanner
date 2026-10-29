@@ -156,7 +156,7 @@ flowchart LR
   - **Lighting Uniformity Preview:** 3x3 grid brightness uniformity check warning against harsh room shadows.
 - **1-Click "Scan & Grade" Button:**
   - Triggers full $2592 \times 1944$ capture (`POST /capture`).
-  - Activates physical hardware indicators: brief green pulse on BCM24 for valid captures, or two red pulses on BCM25 with beeps for rejected captures.
+  - Activates physical hardware indicators: one 250 ms green pulse on BCM24 for valid captures, or one 250 ms red pulse on BCM25 for rejected captures, with synchronized buzzer support.
   - Executes local homography warp, ROI slicing, and deterministic bubble grading in $< 800\text{ ms}$.
   - Saves the graded submission and generated OpenCV annotated JPEG into the local SQLite database (`scanner_local.db`).
 - **Instant Local Result Viewer:**
