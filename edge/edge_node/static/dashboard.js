@@ -1,5 +1,6 @@
 /* Local assets only. Preview requests and operator actions share one queue. */
 "use strict";
+import { orientImage, rotateGrid } from "./camera-view.js";
 const $ = (id) => document.getElementById(id);
 let live = false,
   busy = false,
@@ -9,6 +10,10 @@ let live = false,
   latestTest = null,
   showingLive = true;
 let cameraMode = "usb";
+let previewRotation = 90,
+  sensorAspect = 1920 / 1080;
+let scannerOptions = { enabled: false, exam_id: null },
+  scannerEvents = null;
 const notice = (message, error = false) => {
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -54,6 +59,9 @@ function setBusy(value) {
     "columns",
     "rows",
     "square-mm",
+    "auto-toggle",
+    "auto-exam",
+    "preview-rotation",
   ])
     $(id).disabled = value;
   setSessionControls();
@@ -71,14 +79,46 @@ async function action(fn) {
   }
 }
 function showImage(url, label) {
+  $("preview").onload = $("preview").onerror = null;
   $("preview").src = url;
   $("preview").hidden = false;
   $("preview-empty").hidden = true;
   $("frame-guide").hidden = !showingLive;
   $("preview-status").textContent = label;
+  applyPreviewLayout();
 }
+function applyPreviewLayout() {
+  const image = $("preview"),
+    viewer = $("camera-viewer");
+  const rotation = showingLive
+    ? previewRotation
+    : (latestTest?.display_rotation ?? latestTest?.preview_rotation ?? 0);
+  const geometry = orientImage(image, rotation, sensorAspect, 1);
+  viewer.classList.toggle("portrait-preview", geometry.aspect < 1);
+  $("frame-guide").style.width = `${geometry.guideWidth}%`;
+  $("frame-guide").style.height = `${geometry.guideHeight}%`;
+}
+function setPreviewOrientation(rotation) {
+  previewRotation = rotation ?? 0;
+  if (document.activeElement !== $("preview-rotation"))
+    $("preview-rotation").value = String(previewRotation);
+  applyPreviewLayout();
+}
+$("preview").addEventListener("load", applyPreviewLayout);
+$("preview-rotation").addEventListener("change", () =>
+  action(async () => {
+    const result = await request("/camera/orientation", "POST", {
+      rotation: Number($("preview-rotation").value),
+    });
+    setPreviewOrientation(result.preview_rotation);
+    notice(
+      "Preview orientation saved. Native captures and lens calibration keep their original sensor coordinates.",
+    );
+  }),
+);
 async function previewFrame() {
-  if (!live || busy || !showingLive || document.hidden) return;
+  if (cameraMode === "usb" || !live || busy || !showingLive || document.hidden)
+    return;
   try {
     const response = await fetch(`/preview${sampleQuery()}`, {
       cache: "no-store",
@@ -125,20 +165,60 @@ $("preview-toggle").addEventListener("click", () => {
   live = !live;
   showingLive = true;
   $("preview-toggle").textContent = live ? "Pause preview" : "Start preview";
+  if (cameraMode === "usb") setLiveStream();
   if (!live) $("preview-status").textContent = "PREVIEW PAUSED";
 });
 $("show-live").addEventListener("click", () => {
   showingLive = true;
   live = true;
   $("preview-toggle").textContent = "Pause preview";
+  if (cameraMode === "usb") setLiveStream();
+});
+function setLiveStream() {
+  const image = $("preview");
+  if (live && showingLive && !document.hidden) {
+    showImage(
+      `/preview/stream?session=${Date.now()}`,
+      "CONNECTING TO LIVE STREAM",
+    );
+    image.onload = () => {
+      $("preview-status").textContent = "LIVE MJPEG · SHARED CAMERA";
+      $("connection").textContent = "Camera connected";
+      $("connection").className = "pill good";
+    };
+    image.onerror = () => {
+      if (!live || !showingLive || document.hidden) return;
+      $("preview-status").textContent = "STREAM UNAVAILABLE · RETRY PREVIEW";
+      live = false;
+      $("preview-toggle").textContent = "Retry preview";
+    };
+  } else {
+    // Freeze in the browser; no extra Pi snapshot or camera reopen is needed.
+    image.onload = image.onerror = null;
+    if (image.naturalWidth) {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      image.src = canvas.toDataURL("image/jpeg", 0.8);
+    } else image.removeAttribute("src");
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (cameraMode === "usb") setLiveStream();
 });
 $("show-overlay").addEventListener("click", () => {
   if (latestTest) {
     showingLive = false;
-    showImage(latestTest.annotated_url, "SAVED TEST · MARKER OVERLAY");
+    showImage(
+      latestTest.annotated_url,
+      latestTest.overlay_label
+        ? "SAVED CAPTURE"
+        : "SAVED TEST · MARKER OVERLAY",
+    );
   }
 });
-function displayTest(test) {
+function displayTest(test, showOverlay = true) {
   latestTest = test;
   const q = test.quality;
   $("quality-state").textContent = q.accepted
@@ -166,13 +246,25 @@ function displayTest(test) {
   $("marker-status").textContent = q.marker_geometry_valid
     ? "All four markers form a valid page."
     : "Check marker visibility, order, and duplicate IDs. Page lighting requires valid markers.";
-  test.frame_luminance_grid.flat().forEach((value, i) => {
-    const cell = $("light-grid").children[i];
-    cell.textContent = Math.round(value);
-    cell.style.background = `rgb(${value},${value},${value})`;
-    cell.style.color = value > 140 ? "#22342f" : "#f5f7f2";
-  });
-  $("capture-ms").textContent = `${test.capture_ms.toFixed(0)} ms`;
+  rotateGrid(test.frame_luminance_grid || [], test.preview_rotation ?? 0)
+    .flat()
+    .forEach((value, i) => {
+      const cell = $("light-grid").children[i];
+      cell.textContent = Math.round(value);
+      cell.style.background = `rgb(${value},${value},${value})`;
+      cell.style.color = value > 140 ? "#22342f" : "#f5f7f2";
+    });
+  if (!test.frame_luminance_grid) {
+    for (const cell of $("light-grid").children) {
+      cell.textContent = "—";
+      cell.style.background = "";
+      cell.style.color = "";
+    }
+  }
+  $("capture-ms").textContent =
+    test.timing_scope === "background_processing"
+      ? "Stream frame"
+      : `${test.capture_ms.toFixed(0)} ms`;
   $("total-ms").textContent =
     test.total_ms === undefined
       ? "See saved report"
@@ -180,13 +272,19 @@ function displayTest(test) {
   $("resolution").textContent =
     `${test.width} × ${test.height} · actual capture`;
   $("raw-link").href = test.raw_url;
-  $("report-link").href = `/calibration/evidence/${test.id}/test.json`;
+  $("report-link").href =
+    test.report_url || `/calibration/evidence/${test.id}/test.json`;
   $("test-image-controls").hidden = false;
-  showingLive = false;
-  showImage(test.annotated_url, "SAVED TEST · MARKER OVERLAY");
+  $("show-overlay").textContent = test.overlay_label || "Marker overlay";
+  if (showOverlay) {
+    showingLive = false;
+    showImage(test.annotated_url, "SAVED TEST · MARKER OVERLAY");
+  }
   notice(
     q.accepted
-      ? "Quality checks passed. Original image, overlay, and measurements saved locally."
+      ? test.timing_scope === "background_processing"
+        ? "Background analysis complete. Original capture and report saved locally."
+        : "Quality checks passed. Original image, overlay, and measurements saved locally."
       : `Test saved. ${q.guidance.join(" ")}`,
   );
 }
@@ -236,11 +334,17 @@ function renderSession(value) {
     a.href = `/calibration/evidence/${value.id}/${sample.id}-corners.jpg`;
     a.target = "_blank";
     a.rel = "noopener";
+    a.className = "camera-frame";
     img.src = a.href;
     img.alt = `Detected checkerboard corners, view ${sample.id}`;
     img.loading = "lazy";
     a.append(img);
     $("sample-thumbnails").append(a);
+    orientCalibrationImage(
+      img,
+      sample.preview_rotation ?? value.preview_rotation ?? 0,
+      value.image_size,
+    );
   }
   $("calibration-result").hidden = !value.result;
   if (value.result) {
@@ -251,10 +355,23 @@ function renderSession(value) {
       `Per-view RMS (px): ${result.per_view_rms_px.join(", ")}`;
     $("before").src = `/calibration/evidence/${value.id}/sample-01-raw.jpg`;
     $("after").src = `/calibration/evidence/${value.id}/corrected.jpg`;
+    const rotation =
+      result.preview_rotation ??
+      value.samples[0]?.preview_rotation ??
+      value.preview_rotation ??
+      0;
+    orientCalibrationImage($("before"), rotation, value.image_size);
+    orientCalibrationImage($("after"), rotation, value.image_size);
     $("lens-json").href = `/calibration/evidence/${value.id}/lens.json`;
   }
   rememberSession(value.id);
   setSessionControls();
+}
+function orientCalibrationImage(image, rotation, size) {
+  const layout = () =>
+    orientImage(image, rotation, ...(size || [sensorAspect, 1]));
+  image.onload = layout;
+  layout();
 }
 $("board-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -400,10 +517,133 @@ async function history() {
   );
 }
 $("refresh-history").addEventListener("click", () => action(history));
+const phases = {
+  paused: "Automatic capture paused",
+  waiting_for_paper: "Waiting for paper",
+  moving: "Motion detected · hold still",
+  hold_still: "Paper found · hold still",
+  confirming_markers: "Confirming ArUco corners",
+  markers_missing: "Four markers required",
+  remove_paper: "Captured · remove this sheet",
+  queue_full: "Queue full",
+  unavailable: "Scanner needs attention",
+};
+function renderScanner(data) {
+  setPreviewOrientation(data.preview_rotation);
+  scannerOptions = data.options;
+  $("auto-toggle").textContent = data.options.enabled
+    ? "Pause automatic capture"
+    : "Start automatic capture";
+  $("paper-phase").textContent = phases[data.phase] || data.phase;
+  $("paper-guidance").textContent =
+    data.detail ||
+    (data.options.enabled
+      ? "Insert one sheet with all four ArUco markers. Only movement and a small paper thumbnail are checked while waiting."
+      : "Live preview stays available while automatic capture is paused.");
+  if (document.activeElement !== $("auto-exam"))
+    $("auto-exam").value = data.options.exam_id || "";
+  const stream = data.stream;
+  $("stream-health").textContent = stream
+    ? `${stream.fps} camera frames/s · ${stream.viewers} preview viewer(s) · ${Object.values(data.queue.counts).reduce((a, b) => a + b, 0)} saved capture(s)`
+    : "Automatic capture requires USB mode";
+  $("exposure-status").textContent =
+    stream?.exposure_lock_supported === false
+      ? "This webcam does not support exposure lock. The camera now stays open, but firmware may still adjust exposure; use steady lighting."
+      : stream?.exposure_lock_supported
+        ? "Camera accepted the manual exposure setting."
+        : "Exposure capabilities appear when the camera starts.";
+  const tbody = $("queue-history");
+  tbody.replaceChildren();
+  if (!data.queue.jobs.length) {
+    const td = tbody.insertRow().insertCell();
+    td.colSpan = 4;
+    td.textContent = "No queued captures yet.";
+  }
+  for (const job of data.queue.jobs) {
+    const row = tbody.insertRow();
+    for (const value of [
+      new Date(job.created_at).toLocaleString(),
+      job.state,
+      job.score ?? "—",
+    ])
+      row.insertCell().textContent = value;
+    const cell = row.insertCell();
+    const inspect = document.createElement("button");
+    inspect.type = "button";
+    inspect.textContent = "Inspect";
+    inspect.addEventListener("click", () =>
+      action(async () => {
+        const saved = await request(job.report_url),
+          report = saved.result;
+        if (!report?.quality) {
+          notice(saved.detail || "This capture is still waiting for analysis.");
+          return;
+        }
+        displayTest(
+          {
+            ...report,
+            id: saved.id,
+            raw_url: saved.raw_url,
+            report_url: job.report_url,
+            annotated_url: report.images?.annotated || saved.raw_url,
+            overlay_label: report.images?.annotated
+              ? "Annotated result"
+              : "Captured frame",
+            display_rotation: report.images?.annotated
+              ? (report.image_rotations?.annotated ?? 0)
+              : saved.metadata.preview_rotation || 0,
+            preview_rotation: saved.metadata.preview_rotation ?? 0,
+          },
+          false,
+        );
+        $("diagnostics-heading").scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }),
+    );
+    cell.append(inspect, document.createTextNode(" "));
+    for (const [label, url] of [
+      ["Original ↗", job.raw_url],
+      ["Report ↗", job.report_url],
+    ]) {
+      const a = document.createElement("a");
+      a.textContent = label;
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      cell.append(a, document.createTextNode("  "));
+    }
+    if (job.detail) row.title = job.detail;
+  }
+}
+$("auto-toggle").addEventListener("click", () =>
+  action(async () => {
+    renderScanner(
+      await request("/scanner/config", "POST", {
+        enabled: !scannerOptions.enabled,
+        exam_id: $("auto-exam").value || null,
+      }),
+    );
+  }),
+);
+$("auto-exam").addEventListener("change", () =>
+  action(async () => {
+    renderScanner(
+      await request("/scanner/config", "POST", {
+        enabled: scannerOptions.enabled,
+        exam_id: $("auto-exam").value || null,
+      }),
+    );
+  }),
+);
 async function initialize() {
   await action(async () => {
     const info = await request("/camera/info");
     cameraMode = info.mode;
+    sensorAspect = info.requested_size[0] / info.requested_size[1];
+    $("mount-controls").hidden = cameraMode !== "usb";
+    setPreviewOrientation(info.preview_rotation);
     $("source").textContent = info.source;
     $("source").dataset.source = info.source;
     $("sample-field").hidden = cameraMode !== "mock";
@@ -431,6 +671,16 @@ async function initialize() {
         : `Ready to test ${info.source}. Requested ${info.requested_size.join(" × ")} pixels; the actual resolution is reported after capture.`,
     );
     await history();
+    const exams = await request("/exams/local?limit=100");
+    for (const exam of exams.items) {
+      const option = document.createElement("option");
+      option.value = exam.id;
+      option.textContent = exam.title;
+      $("auto-exam").append(option);
+    }
+    renderScanner(await request("/scanner/status"));
+    scannerEvents = new EventSource("/scanner/events");
+    scannerEvents.onmessage = (event) => renderScanner(JSON.parse(event.data));
     let saved;
     try {
       saved = localStorage.getItem("cap-camera-session");
@@ -445,10 +695,12 @@ async function initialize() {
       }
     }
   });
-  previewLoop();
+  if (cameraMode !== "usb") previewLoop();
 }
 window.addEventListener("pagehide", () => {
   live = false;
+  $("preview").removeAttribute("src");
+  if (scannerEvents) scannerEvents.close();
   if (objectUrl) URL.revokeObjectURL(objectUrl);
 });
 initialize();

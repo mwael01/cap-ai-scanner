@@ -213,6 +213,14 @@ main {
   overflow-wrap: anywhere;
   text-align: right;
 }
+.auto-controls label {
+  flex: 1;
+  min-width: 220px;
+  max-width: 520px;
+}
+#exposure-status {
+  margin: 12px 0 20px;
+}
 .pill {
   display: inline-flex;
   align-items: center;
@@ -245,8 +253,6 @@ main {
 }
 .viewer {
   position: relative;
-  min-height: 300px;
-  aspect-ratio: 4/3;
   background: #202c28;
   color: #d7e2d5;
   display: flex;
@@ -255,10 +261,35 @@ main {
   overflow: hidden;
   border-radius: 5px;
 }
-.viewer img {
+.camera-frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16/9;
+  background: #202c28;
+}
+.viewer.camera-frame {
+  aspect-ratio: 9/16;
+}
+.camera-frame > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transform: translate(-50%, -50%) rotate(var(--preview-rotation, 0deg));
+}
+.viewer.portrait-preview {
+  width: min(100%, 420px);
+  min-height: 0;
+  margin-inline: auto;
+}
+.mount-controls {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  margin: 18px 0;
 }
 .viewer p,
 .viewer small {
@@ -287,9 +318,9 @@ main {
 }
 .frame-guide {
   position: absolute;
-  top: 8%;
-  height: 84%;
-  aspect-ratio: 210/297;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   border: 1px dashed #d7e2d5a8;
   pointer-events: none;
 }
@@ -450,10 +481,9 @@ progress {
   flex-wrap: wrap;
   margin-top: 16px;
 }
-.thumbnails img {
+.thumbnails .camera-frame {
+  display: block;
   width: 67px;
-  height: 48px;
-  object-fit: contain;
   background: #d7dfd1;
   border-radius: 3px;
 }
@@ -463,9 +493,9 @@ progress {
   gap: 12px;
   margin-top: 18px;
 }
-.comparison img {
-  width: 100%;
-  background: #d7dfd1;
+.comparison figure {
+  min-width: 0;
+  margin: 0;
 }
 .comparison figcaption {
   font-size: 11px;
@@ -547,6 +577,10 @@ footer {
   }
 }
 @media (max-width: 740px) {
+  .mount-controls {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
   .topbar {
     gap: 12px;
     padding: 14px 20px;

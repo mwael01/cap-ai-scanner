@@ -9,6 +9,7 @@ dependencies = [
     "loguru>=0.7,<1",
     "numpy>=2,<3",
     "opencv-python-headless>=4.10,<5",
+    "pillow>=10,<14",
     "pydantic-settings>=2.6,<3",
     "uvicorn>=0.32,<1",
 ]
@@ -16,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 gpio = [
     "lgpio>=0.2.2,<1 ; sys_platform == 'linux'",
+    "spidev>=3.8,<4 ; sys_platform == 'linux'",
 ]
 
 [dependency-groups]

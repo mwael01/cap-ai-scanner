@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     usb_capture_width: int = Field(default=1920, ge=640, le=4096)
     usb_capture_height: int = Field(default=1080, ge=480, le=3072)
     usb_warmup_frames: int = Field(default=3, ge=1, le=30)
+    usb_stream_fps: int = Field(default=10, ge=2, le=20)
+    usb_preview_quality: int = Field(default=75, ge=40, le=95)
+    usb_preview_rotation: Literal[0, 90, 180, 270] = 90
+    usb_lock_exposure: bool = True
+    usb_exposure_value: float | None = Field(default=None, allow_inf_nan=False)
+    auto_capture_enabled: bool = False
+    paper_stable_s: float = Field(default=0.8, ge=0.3, le=5)
+    paper_detection_hz: float = Field(default=4, ge=1, le=8)
+    capture_queue_limit: int = Field(default=10, ge=1, le=50)
     host: str = "0.0.0.0"
     port: int = Field(default=8001, ge=1, le=65535)
     camera_command: str = "rpicam-still"
@@ -46,10 +55,45 @@ class Settings(BaseSettings):
     buzzer_type: Literal["active", "passive"] = "active"
     indicator_gpio_chip: int = Field(default=0, ge=0)
 
+    # 1.54" SPI ST7789 Display Subsystem (Milestone 7.8)
+    display_enabled: bool = True
+    display_mode: Literal["disabled", "mock", "hardware"] = "mock"
+    display_spi_bus: int = Field(default=0, ge=0, le=2)
+    display_spi_device: int = Field(default=0, ge=0, le=2)
+    display_dc_pin: int = Field(default=27, ge=2, le=27)
+    display_rst_pin: int = Field(default=17, ge=2, le=27)
+    display_cs_pin: int = Field(default=8, ge=2, le=27)
+    display_spi_speed_hz: int = Field(default=32_000_000, ge=1_000_000, le=60_000_000)
+    display_rotation: Literal[0, 90, 180, 270] = 0
+    display_x_offset: int = Field(default=0, ge=-100, le=100)
+    display_y_offset: int = Field(default=0, ge=-100, le=100)
+    display_hold_s: float = Field(default=5.0, ge=0.05, le=30.0)
+
+    @field_validator("usb_preview_rotation", "display_rotation", mode="before")
+    @classmethod
+    def parse_preview_rotation(cls, value: int | str) -> int:
+        """Environment and dotenv sources provide numeric literals as strings."""
+        return int(value) if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def distinct_indicator_pins(self) -> "Settings":
-        if len({self.green_led_pin, self.red_led_pin, self.buzzer_pin}) != 3:
-            raise ValueError("The two LEDs and buzzer must use distinct GPIO pins")
+        pins: list[tuple[str, int]] = []
+        if self.buzzer_enabled:
+            pins.append(("buzzer_pin", self.buzzer_pin))
+        if self.display_enabled:
+            pins.append(("display_dc_pin", self.display_dc_pin))
+            pins.append(("display_rst_pin", self.display_rst_pin))
+            pins.append(("display_cs_pin", self.display_cs_pin))
+        pins.append(("green_led_pin", self.green_led_pin))
+        pins.append(("red_led_pin", self.red_led_pin))
+
+        seen: dict[int, str] = {}
+        for name, pin in pins:
+            if pin in seen:
+                raise ValueError(
+                    f"GPIO pin collision: {seen[pin]} and {name} both use pin {pin}"
+                )
+            seen[pin] = name
         return self
 
     @field_validator("usb_camera_device")

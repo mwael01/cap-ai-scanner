@@ -208,7 +208,7 @@ flowchart LR
 
 ### 3.1 Responsibilities & Features
 - **Ultra-Low Latency:** Optimized to load instantly on any device connected to the local Wi-Fi network without external cloud round-trips.
-- **Live Alignment Stream (`/preview`):** Streams a continuous $640 \times 480$ preview of the overhead camera stand with an overlay framing rectangle, allowing the operator to center and align the A4 sheet in under 2 seconds.
+- **Live Alignment Stream (`/preview/stream`; `/preview` snapshot):** The USB camera shares one MJPEG stream with an aspect-preserving preview (640×360 for the current 1920×1080 mode). A physically quarter-turned camera defaults to a 90° portrait display. The viewer, A4 framing guide, calibration evidence and lighting grid follow the saved orientation. Preserve native JPEGs and sensor calibration coordinates; ArUco homography produces upright A4 grading output. See [portrait mounting](21-portrait-camera-mount.md).
 - **Real-Time Quality Diagnostics Strip:**
   - **Optical Sharpness Meter:** Live Laplacian focus variance score with green/red status badge ($\ge 120$ threshold).
   - **Fiducial Indicators:** 4 indicator pills for ArUco corners `[0] [1] [2] [3]`, lighting up green as soon as each corner is clearly visible in the frame.

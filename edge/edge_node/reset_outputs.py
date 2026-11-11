@@ -16,6 +16,14 @@ def reset_gpio(settings: Settings) -> None:
     pins = [settings.green_led_pin, settings.red_led_pin]
     if settings.buzzer_enabled:
         pins.append(settings.buzzer_pin)
+    if settings.display_enabled and settings.display_mode == "hardware":
+        pins.extend(
+            [
+                settings.display_dc_pin,
+                settings.display_rst_pin,
+                settings.display_cs_pin,
+            ]
+        )
     pull_down = getattr(lgpio, "SET_PULL_DOWN", None)
     if pull_down is None:
         pull_down = lgpio.SET_BIAS_PULL_DOWN

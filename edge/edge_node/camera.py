@@ -9,13 +9,18 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from time import perf_counter
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from loguru import logger
 from pydantic import ValidationError
 
 from edge_node.config import Settings
+
+if TYPE_CHECKING:
+    from edge_node.live_camera import UsbStream
 
 CAPTURE_SIZE = (2592, 1944)
 PREVIEW_SIZE = (640, 480)
@@ -247,61 +252,32 @@ class MockCamera:
 
 
 class UsbCamera:
-    """Bound each V4L2 capture in a child process, including driver open/read stalls.
-
-    A fresh device handle per request avoids stale buffered frames and is released
-    on success, failure, or timeout. The API serializes all camera users.
-    """
+    """One lazily started camera owner shared by preview and fresh snapshots."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._live: UsbStream | None = None
+        self._live_lock = Lock()
+
+    @property
+    def live(self) -> "UsbStream":
+        from edge_node.live_camera import UsbStream
+
+        with self._live_lock:
+            if self._live is None:
+                self._live = UsbStream(self.settings)
+            return self._live
+
+    def close(self) -> None:
+        if self._live is not None:
+            self._live.close()
 
     def capture(
         self, *, preview: bool = False, sample: str | None = None
     ) -> CapturedImage:
         if sample is not None:
             raise SampleSelectionError("Sample selection requires MOCK_CAMERA=true.")
-        command = [
-            sys.executable,
-            "-m",
-            "edge_node.usb_capture",
-            "--device",
-            self.settings.usb_camera_device,
-            "--width",
-            str(self.settings.usb_capture_width),
-            "--height",
-            str(self.settings.usb_capture_height),
-            "--frames",
-            str(self.settings.usb_warmup_frames),
-            "--quality",
-            str(self.settings.jpeg_quality),
-        ]
-        if preview:
-            command.append("--preview")
-        started = perf_counter()
-        try:
-            result = subprocess.run(
-                command,
-                cwd=Path(__file__).resolve().parents[1],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=True,
-                timeout=self.settings.camera_timeout_s,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise CameraError(
-                f"USB camera timed out after {self.settings.camera_timeout_s}s. "
-                "Reconnect the camera and close other camera applications."
-            ) from exc
-        except subprocess.CalledProcessError as exc:
-            detail = (exc.stderr or b"").decode(errors="replace")[-1500:].strip()
-            raise CameraError(f"USB camera capture failed: {detail}") from exc
-        width, height = jpeg_dimensions(result.stdout)
-        elapsed = (perf_counter() - started) * 1000
-        logger.bind(camera_mode="usb", capture_ms=elapsed, preview=preview).info(
-            "USB camera returned {}x{} in {:.2f} ms", width, height, elapsed
-        )
-        return CapturedImage(result.stdout, width, height, elapsed, preview, "usb")
+        return self.live.capture(preview=preview)
 
 
 Camera = RpicamCamera | MockCamera | UsbCamera
@@ -332,6 +308,7 @@ def main() -> int:
         parser.error("--output requires --count 1; use CAPTURE_DIR for a batch")
     logger.remove()
     logger.add(sys.stderr, format="{level} | {message} | {extra}")
+    camera = None
     try:
         settings = Settings()
         camera = create_camera(settings)
@@ -366,6 +343,9 @@ def main() -> int:
     except (CameraError, OSError, ValidationError) as exc:
         logger.error("{}", exc)
         return 1
+    finally:
+        if isinstance(camera, UsbCamera):
+            camera.close()
     return 0
 
 

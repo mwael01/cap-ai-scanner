@@ -1,5 +1,7 @@
 """Local Wi-Fi camera API with explicit physical or demo-image mode."""
 
+import asyncio
+import json
 import platform
 import shutil
 from collections.abc import AsyncIterator
@@ -11,21 +13,24 @@ from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 from pydantic import ValidationError
 
 from edge_node.camera import (
     Camera,
     CameraError,
+    CapturedImage,
     MockCamera,
     RpicamCamera,
     SampleSelectionError,
     UnknownSampleError,
+    UsbCamera,
     create_camera,
 )
 from edge_node.config import Settings
 from edge_node.dashboard import install_dashboard
+from edge_node.display import DisplayManager
 from edge_node.grading import AlignmentError, grade_sheet
 from edge_node.indicators import Indicators
 from edge_node.layout import (
@@ -39,6 +44,7 @@ from edge_node.layout import (
 from edge_node.local_store import LocalStore, StorageError, UnknownExamError
 from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
+from edge_node.scanner import install_scanner
 from edge_node.student_api import router as student_router
 from edge_node.student_models import StudentConflict, StudentError, StudentNotFound
 
@@ -81,15 +87,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.indicators = Indicators(settings)
+        app.state.display = DisplayManager(settings)
+        scanner.display = app.state.display
+        app.state.display.show_standby(
+            ip=settings.host if settings.host != "0.0.0.0" else "127.0.0.1",
+            port=settings.port,
+        )
+        scanner.start()
         try:
             yield
         finally:
+            scanner.close()
+            if isinstance(camera, UsbCamera):
+                camera.close()
             app.state.indicators.close()
+            app.state.display.close()
 
     app = FastAPI(title="Cap AI Scanner Edge", version="0.9.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
     app.state.indicators = Indicators(
         settings.model_copy(update={"indicator_mode": "disabled"})
+    )
+    app.state.display = DisplayManager(
+        settings.model_copy(update={"display_mode": "disabled"})
     )
     app.state.capture_lock = Lock()
     app.state.last_capture = None
@@ -167,6 +187,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ):
             available = False
             error = "Camera command is not installed."
+        elif isinstance(provider, UsbCamera):
+            stream_status = provider.live.status()
+            if stream_status["worker_starts"]:
+                available = stream_status["available"]
+                error = stream_status["detail"] if not available else None
         elif provider is None:
             available = False
         indicators = app.state.indicators.snapshot()
@@ -184,11 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else settings.camera_backend,
                 "camera_available": available,
                 "camera_status": (
-                    "unavailable"
-                    if error
-                    else "ready"
-                    if settings.mock_camera
-                    else "not_probed"
+                    "unavailable" if error else "ready" if available else "not_probed"
                 ),
                 "default_sample": settings.mock_sample
                 if settings.mock_camera
@@ -197,6 +218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "detail": error,
                 "last_capture": app.state.last_capture,
                 "indicators": indicators,
+                "display": app.state.display.snapshot(),
                 "runtime": app.state.runtime.snapshot(),
                 "storage": storage,
                 **system_telemetry(),
@@ -211,6 +233,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sample: str | None,
         report_only: bool = False,
         grading_request: GradeRequest | None = None,
+        captured_image: CapturedImage | None = None,
+        queued_id: str | None = None,
+        captured_at: str | None = None,
+        captured_rotation: int | None = None,
     ) -> Response:
         if not app.state.capture_lock.acquire(blocking=False):
             app.state.runtime.busy()
@@ -221,7 +247,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         outcome: Outcome = "internal_error"
         error_detail: str | None = None
-        capture_id = uuid4().hex
+        capture_id = queued_id or uuid4().hex
         operation = (
             "grade"
             if grading_request is not None
@@ -244,7 +270,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.store.require_capacity()
             if not preview:
                 app.state.indicators.show("checking", capture_id)
-            image = get_camera().capture(preview=preview, sample=sample)
+                app.state.display.show_capturing()
+            image = captured_image or get_camera().capture(
+                preview=preview, sample=sample
+            )
+            rotation = (
+                (
+                    captured_rotation
+                    if captured_rotation is not None
+                    else app.state.preview_orientation.rotation
+                )
+                if image.camera_mode == "usb"
+                else 0
+            )
             outcome = "preview"
             headers = {
                 "Cache-Control": "no-store",
@@ -253,6 +291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "X-Edge-Capture-Ms": f"{image.capture_ms:.2f}",
                 "X-Image-Width": str(image.width),
                 "X-Image-Height": str(image.height),
+                "X-Preview-Rotation": str(rotation),
             }
             if image.sample_id is not None:
                 headers["X-Demo-Sample"] = image.sample_id
@@ -274,10 +313,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     app.state.indicators.show(
                         "accepted" if quality.accepted else "rejected", capture_id
                     )
+                    if not quality.accepted:
+                        reasons = []
+                        if quality.sharpness < settings.quality_min_sharpness:
+                            min_s = settings.quality_min_sharpness
+                            reasons.append(
+                                f"Blurry ({quality.sharpness:.1f} < {min_s:.0f})"
+                            )
+                        if len(quality.detected_marker_ids) < 4:
+                            reasons.append(
+                                f"Missing markers {quality.missing_marker_ids}"
+                            )
+                        app.state.display.show_rejected(
+                            reason=", ".join(reasons) or "Quality check failed",
+                            detail=f"Focus: {quality.sharpness:.1f}",
+                        )
+                    else:
+                        app.state.display.show_quality(
+                            sharpness=quality.sharpness,
+                            min_sharpness=settings.quality_min_sharpness,
+                            aruco_count=len(quality.detected_marker_ids),
+                            cov=quality.illumination_cv or 0.0,
+                            max_cov=settings.quality_max_illumination_cv,
+                            passed=True,
+                        )
                 report = {
                     "capture_id": capture_id,
-                    "captured_at": datetime.now(UTC).isoformat(),
+                    "captured_at": captured_at or datetime.now(UTC).isoformat(),
                     "camera_mode": image.camera_mode,
+                    "preview_rotation": rotation,
                     "demo_sample": image.sample_id,
                     "width": image.width,
                     "height": image.height,
@@ -287,6 +351,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "quality": quality.model_dump(),
                     "indicators": app.state.indicators.snapshot(),
                 }
+                if captured_image is not None:
+                    report["timing_scope"] = "background_processing"
                 app.state.last_capture = report
                 logger.bind(**report).info("Image quality pre-check completed")
                 headers.update(
@@ -329,6 +395,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             name: f"/grade/{capture_id}/images/{name}"
                             for name in graded.images
                         },
+                        "image_rotations": {
+                            name: rotation if name == "raw" else 0
+                            for name in graded.images
+                        },
                     }
                     # Archive durable results, not transient GPIO state or a
                     # fictitious duration measured before the commit completes.
@@ -340,6 +410,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         (perf_counter() - persistence_started) * 1000, 2
                     )
                     app.state.indicators.show("accepted", capture_id)
+                    student_name = (
+                        identity.get("name")
+                        or (identity.get("profile") or {}).get("name")
+                        or grading_request.student_id
+                        or "Unassigned"
+                    )
+                    score = graded.report.get("objective_score", 0.0)
+                    max_score = graded.report.get("max_possible_points", 10.0)
+                    breakdown = f"Score: {score:.1f}/{max_score:.1f}"
+                    st_id = identity.get("school_id") or grading_request.student_id
+                    app.state.display.show_accepted(
+                        student_name=str(student_name),
+                        student_id=st_id,
+                        score=float(score),
+                        max_score=float(max_score),
+                        breakdown=breakdown,
+                        timing_ms=round((perf_counter() - started) * 1000, 2),
+                    )
                     report = {
                         **report,
                         "total_ms": round((perf_counter() - started) * 1000, 2),
@@ -362,6 +450,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outcome = "storage_error"
             error_detail = str(exc)
             app.state.indicators.show("error", capture_id)
+            app.state.display.show_rejected(
+                reason="Storage Error", detail=str(exc)[:30]
+            )
             logger.warning("Scan could not be saved: {}", exc)
             raise HTTPException(
                 status_code=503,
@@ -372,6 +463,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outcome = "client_error"
             error_detail = str(exc)
             app.state.indicators.show("error", capture_id)
+            app.state.display.show_rejected(
+                reason="Student Error", detail=str(exc)[:30]
+            )
             status = (
                 409
                 if isinstance(exc, StudentConflict)
@@ -388,6 +482,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outcome = "client_error"
             error_detail = str(exc)
             app.state.indicators.show("error", capture_id)
+            app.state.display.show_rejected(
+                reason="Exam Not Found", detail="Exam does not exist"
+            )
             raise HTTPException(
                 status_code=404, detail="Saved exam does not exist."
             ) from exc
@@ -396,6 +493,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
+                app.state.display.show_rejected(
+                    reason="Layout Error", detail=str(exc)[:30]
+                )
             raise HTTPException(
                 status_code=422, detail=str(exc), headers={"Cache-Control": "no-store"}
             ) from exc
@@ -403,6 +503,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outcome = "rejected"
             error_detail = str(exc)
             app.state.indicators.show("rejected", capture_id)
+            app.state.display.show_rejected(
+                reason="Alignment Error", detail=str(exc)[:30]
+            )
             raise HTTPException(
                 status_code=422, detail=str(exc), headers={"Cache-Control": "no-store"}
             ) from exc
@@ -427,6 +530,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
+                app.state.display.show_rejected(
+                    reason="Camera Error", detail=str(exc)[:30]
+                )
             logger.warning("Capture failed: {}", exc)
             raise HTTPException(
                 status_code=503, detail=str(exc), headers={"Cache-Control": "no-store"}
@@ -436,6 +542,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             error_detail = str(exc)
             if not preview:
                 app.state.indicators.show("error", capture_id)
+                app.state.display.show_rejected(
+                    reason="Internal Error", detail="Unexpected failure"
+                )
             logger.exception("Unexpected image processing failure")
             raise HTTPException(
                 status_code=500,
@@ -450,6 +559,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/preview", response_class=Response)
     def preview(sample: str | None = Query(default=None, max_length=64)) -> Response:
         return capture_image(preview=True, sample=sample)
+
+    @app.get("/preview/stream")
+    async def preview_stream() -> StreamingResponse:
+        provider = get_camera()
+        if not isinstance(provider, UsbCamera):
+            raise HTTPException(
+                409,
+                "Live streaming requires the USB camera. Mock preview uses snapshots.",
+            )
+        if provider.live.status()["viewers"] >= 4:
+            raise HTTPException(503, "Four preview viewers are already connected.")
+        provider.live.start()
+
+        async def frames():
+            # An async generator closes its subscription immediately on HTTP
+            # disconnect. No blocked thread or abandoned sync generator stays alive.
+            with provider.live.subscription():
+                sequence = -1
+                while True:
+                    current = provider.live.preview_after(sequence)
+                    if current is not None:
+                        sequence, data = current
+                        yield provider.live.multipart(sequence, data)
+                    await asyncio.sleep(0.02)
+
+        return StreamingResponse(
+            frames(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/capture", response_class=Response)
     def capture(sample: str | None = Query(default=None, max_length=64)) -> Response:
@@ -496,10 +635,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=404, detail="Stored grading image does not exist."
             )
+        report = app.state.store.get_submission(capture_id) or {}
+        rotation = report.get("image_rotations", {}).get(
+            name, report.get("preview_rotation", 0) if name == "raw" else 0
+        )
         return Response(
             data,
             media_type="image/jpeg",
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "X-Preview-Rotation": str(rotation)},
         )
 
     @app.get("/submissions/local")
@@ -577,5 +720,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Saved exam does not exist.")
         return JSONResponse(exam, headers={"Cache-Control": "no-store"})
 
+    def analyze_queued(job: dict, image: CapturedImage) -> dict:
+        exam_id = job["metadata"].get("exam_id")
+        # Recovery after a commit but before queue acknowledgement must not create
+        # another submission or overwrite the original grading evidence.
+        if exam_id:
+            saved = app.state.store.get_submission(job["id"])
+            if saved is not None:
+                return saved
+        response = capture_image(
+            preview=False,
+            sample=None,
+            report_only=not exam_id,
+            grading_request=GradeRequest(exam_id=exam_id) if exam_id else None,
+            captured_image=image,
+            queued_id=job["id"],
+            captured_at=job["created_at"],
+            captured_rotation=job["metadata"].get("preview_rotation", 0),
+        )
+        return json.loads(response.body)
+
+    scanner = install_scanner(app, settings, get_camera, analyze_queued)
+    app.state.scanner = scanner
     app.include_router(student_router)
     return app

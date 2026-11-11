@@ -1,6 +1,5 @@
 """USB driver failures, negotiated resolution, and bounded worker capture."""
 
-import subprocess
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +9,7 @@ from pydantic import ValidationError
 
 from edge_node.camera import (
     CameraError,
+    CapturedImage,
     MockCamera,
     RpicamCamera,
     UsbCamera,
@@ -81,16 +81,14 @@ class UsbCameraTests(unittest.TestCase):
         camera = UsbCamera(Settings(_env_file=None, camera_timeout_s=0.2))
         ok, encoded = cv2.imencode(".jpg", np.zeros((720, 1280, 3), np.uint8))
         self.assertTrue(ok)
-        with patch(
-            "edge_node.camera.subprocess.run",
-            side_effect=[
-                subprocess.TimeoutExpired("worker", 0.2),
-                subprocess.CalledProcessError(
-                    1, "worker", stderr=b"Cannot open /dev/video0"
-                ),
-                subprocess.CompletedProcess("worker", 0, encoded.tobytes()),
-            ],
-        ) as run:
+        engine = MagicMock()
+        engine.capture.side_effect = [
+            CameraError("USB stream timed out"),
+            CameraError("Cannot open /dev/video0"),
+            CapturedImage(encoded.tobytes(), 1280, 720, 1, False, "usb"),
+        ]
+        camera._live = engine
+        with patch("edge_node.camera.subprocess.run") as run:
             with self.assertRaisesRegex(CameraError, "timed out"):
                 camera.capture()
             with self.assertRaisesRegex(CameraError, "Cannot open"):
@@ -99,10 +97,13 @@ class UsbCameraTests(unittest.TestCase):
             self.assertEqual(
                 (result.width, result.height, result.camera_mode), (1280, 720, "usb")
             )
-            self.assertEqual(run.call_args.kwargs["timeout"], 0.2)
+            run.assert_not_called()
+            self.assertIs(camera.live, engine)
         with (
             patch("edge_node.camera.subprocess.run") as run,
             self.assertRaises(CameraError),
         ):
             camera.capture(sample="demo-perfect")
         run.assert_not_called()
+        camera.close()
+        engine.close.assert_called_once()

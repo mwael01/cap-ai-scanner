@@ -10,7 +10,7 @@
     />
     <title>Camera lab · Cap AI Scanner</title>
     <link rel="stylesheet" href="/assets/dashboard.css" />
-    <script src="/assets/dashboard.js" defer></script>
+    <script type="module" src="/assets/dashboard.js"></script>
   </head>
   <body>
     <a class="skip" href="#workspace">Skip to camera workspace</a>
@@ -46,7 +46,7 @@
             <h2>Live alignment</h2>
             <span id="source" class="subtle">—</span>
           </div>
-          <div class="viewer">
+          <div id="camera-viewer" class="viewer camera-frame portrait-preview">
             <img id="preview" alt="Live camera alignment preview" hidden />
             <div id="preview-empty">
               <span class="crosshair">＋</span>
@@ -86,6 +86,23 @@
             <button id="test" class="primary" type="button">
               Capture &amp; test quality
             </button>
+          </div>
+          <div id="mount-controls" class="mount-controls" hidden>
+            <label
+              >Preview orientation
+              <select id="preview-rotation">
+                <option value="0">Landscape · 0°</option>
+                <option value="90">Portrait · 90° clockwise</option>
+                <option value="270">Portrait · 90° counterclockwise</option>
+                <option value="180">Landscape · 180°</option>
+              </select>
+            </label>
+            <p class="caption">
+              Mount the camera a quarter turn so its long sensor edge follows
+              the paper’s long edge. Choose the rotation that makes the page
+              upright. The dashed A4 guide follows the preview; keep the entire
+              sheet and all four markers in view.
+            </p>
           </div>
           <p class="caption">
             Tests save the original image, marker overlay, and measurements
@@ -166,6 +183,62 @@
             the assembled rig; this test does not measure grading accuracy.
           </p>
         </aside>
+      </section>
+      <section
+        id="automatic"
+        class="lens-section"
+        aria-labelledby="automatic-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AUTOMATIC SCANNER</p>
+            <h2 id="automatic-heading">Insert paper. Keep moving.</h2>
+          </div>
+          <span id="paper-phase" class="pill">Loading scanner…</span>
+        </div>
+        <p id="paper-guidance" role="status">
+          Motion and paper detection run on small thumbnails. A steady page with
+          all four printed ArUco markers is captured once.
+        </p>
+        <div class="toolbar auto-controls">
+          <label
+            >Background analysis<select id="auto-exam">
+              <option value="">
+                Quality analysis only · no grading key selected
+              </option>
+            </select></label
+          ><button id="auto-toggle" type="button">
+            Start automatic capture</button
+          ><span id="stream-health" class="caption"
+            >One shared camera stream</span
+          >
+        </div>
+        <p class="caption">
+          Remove each sheet before inserting the next. Original frames are saved
+          before background analysis. Choose a saved exam to grade
+          automatically; quality-only captures do not create student grades.
+        </p>
+        <p id="exposure-status" class="caption"></p>
+        <div class="table-scroll">
+          <table>
+            <caption class="sr-only">
+              Background capture queue
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Captured</th>
+                <th scope="col">State</th>
+                <th scope="col">Score</th>
+                <th scope="col">Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="queue-history">
+              <tr>
+                <td colspan="4">No queued captures yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
       <section id="lens" class="lens-section" aria-labelledby="lens-heading">
         <div class="section-heading">
@@ -261,11 +334,15 @@
               <p id="per-view-errors" class="caption"></p>
               <div class="comparison">
                 <figure>
-                  <img id="before" alt="Original checkerboard frame" />
+                  <div class="camera-frame">
+                    <img id="before" alt="Original checkerboard frame" />
+                  </div>
                   <figcaption>Original</figcaption>
                 </figure>
                 <figure>
-                  <img id="after" alt="Lens-corrected checkerboard frame" />
+                  <div class="camera-frame">
+                    <img id="after" alt="Lens-corrected checkerboard frame" />
+                  </div>
                   <figcaption>Corrected</figcaption>
                 </figure>
               </div>

@@ -112,6 +112,41 @@ class ResetOutputTests(unittest.TestCase):
             self.assertEqual(main(), 1)
         native.gpiochip_close.assert_called_once_with(7)
 
+    def test_native_stop_resets_hardware_display_pins(self) -> None:
+        native = SimpleNamespace(
+            SET_BIAS_PULL_DOWN=64,
+            gpiochip_open=Mock(return_value=7),
+            gpio_claim_output=Mock(),
+            gpio_free=Mock(),
+            gpio_claim_input=Mock(),
+            gpiochip_close=Mock(),
+        )
+        settings = Settings(
+            _env_file=None,
+            indicator_mode="gpio",
+            display_mode="hardware",
+            buzzer_enabled=False,
+            green_led_pin=24,
+            red_led_pin=25,
+            display_dc_pin=27,
+            display_rst_pin=17,
+            display_cs_pin=8,
+        )
+        with (
+            patch.dict(sys.modules, {"lgpio": native}),
+            patch("edge_node.reset_outputs.Settings", return_value=settings),
+        ):
+            self.assertEqual(main(), 0)
+        expected = [
+            call(7, 24, 0),
+            call(7, 25, 0),
+            call(7, 27, 0),
+            call(7, 17, 0),
+            call(7, 8, 0),
+        ]
+        self.assertEqual(native.gpio_claim_output.call_args_list, expected)
+        native.gpiochip_close.assert_called_once_with(7)
+
 
 if __name__ == "__main__":
     unittest.main()

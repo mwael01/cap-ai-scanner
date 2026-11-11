@@ -45,6 +45,7 @@ class CameraWorkspaceTests(unittest.TestCase):
             "/local-dashboard",
             "/calibration",
             "/assets/dashboard.js",
+            "/assets/camera-view.js",
             "/assets/dashboard.css",
             "/calibration/board",
         ):
@@ -146,8 +147,15 @@ class OpticalCalibrationTests(unittest.TestCase):
                         200 + y * 65 : 200 + (y + 1) * 65,
                         250 + x * 65 : 250 + (x + 1) * 65,
                     ] = 0
+        self.store.preview_rotation = lambda: 90
         session = self.store.start(Board())
         result = self.store.collect(session["id"], image(frame))
+        self.assertEqual(result["preview_rotation"], 90)
+        self.assertEqual(result["samples"][0]["preview_rotation"], 90)
+        self.assertEqual(
+            (self.store.directory(session["id"]) / "sample-01-raw.jpg").read_bytes(),
+            image(frame).jpeg,
+        )
         self.assertEqual(len(result["samples"][0]["corners"]), 54)
         with self.assertRaisesRegex(CalibrationError, "repeats"):
             self.store.collect(session["id"], image(frame))
@@ -160,6 +168,7 @@ class OpticalCalibrationTests(unittest.TestCase):
     def test_numerical_intrinsics_solve_persistence_activation_and_camera_guard(
         self,
     ) -> None:
+        self.store.preview_rotation = lambda: 90
         session = self.store.start(Board())
         matrix = np.array([[1100.0, 0, 640], [0, 1080, 480], [0, 0, 1]])
         objects = np.zeros((54, 3), np.float32)
@@ -176,6 +185,7 @@ class OpticalCalibrationTests(unittest.TestCase):
                 {
                     "id": f"sample-{i + 1:02d}",
                     "corners": corners.reshape(-1, 2).tolist(),
+                    "preview_rotation": 90 if i == 0 else 270,
                 }
             )
         session["image_size"] = [1280, 960]
@@ -184,7 +194,9 @@ class OpticalCalibrationTests(unittest.TestCase):
             image(np.full((960, 1280, 3), 200, np.uint8)).jpeg
         )
         atomic_json(directory / "session.json", session)
+        self.store.preview_rotation = lambda: 270
         solved = self.store.solve(session["id"])
+        self.assertEqual(solved["result"]["preview_rotation"], 90)
         self.assertLess(solved["result"]["rms_px"], 0.01)
         np.testing.assert_allclose(
             solved["result"]["calibration"]["camera_matrix"], matrix, atol=0.1

@@ -16,11 +16,25 @@ on the same network. The page provides live alignment, measured quality tests,
 saved focus curves, and checkerboard lens calibration. Configure the camera device
 and requested resolution in `edge/.env`; actual negotiated dimensions are reported.
 See [USB camera setup and calibration](docs/19-usb-camera-and-calibration.md).
+For more paper detail, see [portrait camera mounting](docs/21-portrait-camera-mount.md)
+and its saved preview orientation control. Portrait display is the USB default;
+the A4 guide, calibration views and lighting grid follow the viewing orientation.
 Physical USB capture and LAN deployment are verified on the Pi at
-`http://192.168.0.144:8001/`: all 119 tests passed, and a capture/quality test took
-about 1.8 seconds. Optical calibration and physical grading accuracy remain pending;
-the one-second target is not yet met. The existing CSI provider remains available with
+`http://192.168.0.144:8001/`. The initial USB acceptance recorded a 1.8-second
+capture/quality test; the persistent implementation below replaces that path.
+Optical calibration and physical grading accuracy remain pending.
+The existing CSI provider remains available with
 `CAMERA_BACKEND=rpicam`.
+
+The USB preview now uses a persistent MJPEG stream with motion-gated automatic
+capture and a durable background analysis queue. All four printed ArUco corners
+must pass before capture; remove each sheet to rearm. Choose a saved exam to grade
+automatically, or retain the default quality-analysis mode. See
+[live streaming and automatic capture](docs/20-live-stream-and-auto-capture.md)
+for operation, resource limits, and the attached webcam's exposure limitation.
+The current version passed all 132 tests on the Pi, streamed at about 10 FPS, and
+completed a warm full-resolution snapshot/quality test in about 325 ms. Physical
+OMR accuracy and grading latency still require validation with a printed exam.
 
 ## Implementation Status
 

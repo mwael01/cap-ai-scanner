@@ -40,6 +40,11 @@ to the device (typically membership in the `video` group); close other programs
 using the same camera. The existing Pi systemd service can run this provider after
 setting its environment and verifying those device permissions.
 
+The current persistent-stream implementation is described in
+[live streaming and automatic capture](20-live-stream-and-auto-capture.md).
+The capture-per-request behavior and timing below describe the initial USB
+acceptance run; it has since been replaced by the shared camera owner.
+
 The requested resolution is a preference. Actual decoded dimensions are returned
 in response headers and test reports; frames are never stretched or upscaled to
 pretend a webcam provides 5MP. Captures support 640×480 through 4096×3072. USB preview

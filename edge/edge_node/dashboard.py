@@ -24,6 +24,7 @@ from edge_node.camera import (
     UnknownSampleError,
 )
 from edge_node.config import Settings
+from edge_node.preview_orientation import OrientationRequest, PreviewOrientation
 
 STATIC = Path(__file__).parent / "static"
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -32,7 +33,9 @@ NO_CACHE = {"Cache-Control": "no-store"}
 def install_dashboard(
     app: FastAPI, settings: Settings, get_camera: Callable[[], Camera]
 ) -> CalibrationStore:
-    store = CalibrationStore(settings)
+    orientation = PreviewOrientation(settings)
+    store = CalibrationStore(settings, lambda: orientation.rotation)
+    app.state.preview_orientation = orientation
 
     @contextmanager
     def operation(*, uses_camera: bool = True) -> Iterator[None]:
@@ -72,6 +75,10 @@ def install_dashboard(
     def scripts() -> FileResponse:
         return FileResponse(STATIC / "dashboard.js", headers=NO_CACHE)
 
+    @app.get("/assets/camera-view.js")
+    def camera_view_script() -> FileResponse:
+        return FileResponse(STATIC / "camera-view.js", headers=NO_CACHE)
+
     @app.get("/camera/info")
     def camera_info() -> JSONResponse:
         devices = []
@@ -89,6 +96,7 @@ def install_dashboard(
             return JSONResponse(
                 {
                     "source": store.source(),
+                    **orientation.status(),
                     "mode": "mock" if settings.mock_camera else settings.camera_backend,
                     "device": settings.usb_camera_device
                     if settings.camera_backend == "usb"
@@ -112,6 +120,15 @@ def install_dashboard(
                 },
                 headers=NO_CACHE,
             )
+
+    @app.post("/camera/orientation")
+    def set_orientation(request: OrientationRequest) -> JSONResponse:
+        if settings.mock_camera or settings.camera_backend != "usb":
+            raise HTTPException(
+                409, "Mount orientation controls require the USB camera."
+            )
+        with operation(uses_camera=False):
+            return JSONResponse(orientation.set(request), headers=NO_CACHE)
 
     @app.post("/camera/test")
     def camera_test(

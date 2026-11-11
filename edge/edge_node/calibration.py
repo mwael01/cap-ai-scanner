@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -48,9 +49,12 @@ def pixels(image: CapturedImage) -> np.ndarray:
 class CalibrationStore:
     """Called under the API's shared camera lock for all mutations."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self, settings: Settings, preview_rotation: Callable[[], int] = lambda: 0
+    ) -> None:
         self.settings = settings
         self.root = settings.calibration_dir
+        self.preview_rotation = preview_rotation
 
     def source(self) -> str:
         if self.settings.mock_camera:
@@ -78,6 +82,7 @@ class CalibrationStore:
             "id": session_id,
             "created_at": datetime.now(UTC).isoformat(),
             "source": self.source(),
+            "preview_rotation": self.preview_rotation(),
             "board": board.model_dump(),
             "samples": [],
             "result": None,
@@ -156,6 +161,7 @@ class CalibrationStore:
                 "corners": corners.reshape(-1, 2).tolist(),
                 "capture_ms": image.capture_ms,
                 "captured_at": datetime.now(UTC).isoformat(),
+                "preview_rotation": self.preview_rotation(),
             }
         )
         atomic_json(directory / "session.json", session)
@@ -227,6 +233,9 @@ class CalibrationStore:
             jpeg(cv2.undistort(raw, matrix, distortion))
         )
         session["result"] = {
+            "preview_rotation": session["samples"][0].get(
+                "preview_rotation", session.get("preview_rotation", 0)
+            ),
             "rms_px": round(rms, 4),
             "per_view_rms_px": errors,
             "target_rms_px": 0.35,
@@ -317,6 +326,9 @@ class CalibrationStore:
             "id": record_id,
             "captured_at": datetime.now(UTC).isoformat(),
             "camera_mode": image.camera_mode,
+            "preview_rotation": self.preview_rotation()
+            if image.camera_mode == "usb"
+            else 0,
             "source": self.source(),
             "distance_cm": request.distance_cm,
             "width": image.width,
