@@ -1,6 +1,8 @@
 # User Interface & Experience Specification (`05-ui-and-ux-spec.md`)
 
-> Target UI specification: neither dashboard is implemented yet. The current Pi
+> Target UI specification: the local camera test/calibration workspace is implemented
+> at `/` and `/calibration`; see [USB camera setup](19-usb-camera-and-calibration.md).
+> The full teaching dashboards remain planned. The current Pi
 > APIs and schema-v2 student persistence are documented in [Milestone 7.5](17-student-foundation.md).
 > [Students and Progress](16-students-and-progress.md) defines the agreed roster,
 > identification, import, assignment and reporting behavior for both dashboards.

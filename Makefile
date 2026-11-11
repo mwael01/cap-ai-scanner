@@ -12,9 +12,10 @@ help:
 	@echo "make edge-check-pi  Also require installed Raspberry Pi camera tooling"
 	@echo "make edge           Start the HTTP service using edge/.env"
 	@echo "make edge-mock      Start the HTTP service with demo images"
+	@echo "make edge-usb       Start USB camera dashboard at http://<host-ip>:8001/"
 	@echo "make demo-images    Regenerate deterministic demo JPEGs on the laptop"
-	@echo "make edge-capture   Save one 2592x1944 JPEG on the Pi"
-	@echo "make edge-preview   Save one 640x480 preview JPEG on the Pi"
+	@echo "make edge-capture   Save a JPEG from the configured camera"
+	@echo "make edge-preview   Save an aspect-preserving preview JPEG"
 	@echo "make edge-capture-test  Save ten consecutive full-resolution captures"
 	@echo "make edge-verify-quality EDGE_URL=http://<pi-ip>:8001  Verify deployed mock quality checks"
 	@echo "make edge-verify-reliability EDGE_URL=http://<pi-ip>:8001 CAPTURES=100  Run mock endurance/busy checks"
@@ -42,6 +43,10 @@ edge:
 
 edge-mock:
 	cd edge && MOCK_CAMERA=true $(UV) run --locked --no-sync python -m edge_node
+
+.PHONY: edge-usb
+edge-usb:
+	cd edge && MOCK_CAMERA=false CAMERA_BACKEND=usb $(UV) run --locked --no-sync python -m edge_node
 
 demo-images:
 	cd edge && $(UV) run --locked --no-sync python ../templates/generate_demo_images.py

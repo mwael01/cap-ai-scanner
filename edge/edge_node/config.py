@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     )
 
     mock_camera: bool = False
+    camera_backend: Literal["usb", "rpicam"] = "usb"
+    usb_camera_device: str = "/dev/video0"
+    usb_capture_width: int = Field(default=1920, ge=640, le=4096)
+    usb_capture_height: int = Field(default=1080, ge=480, le=3072)
+    usb_warmup_frames: int = Field(default=3, ge=1, le=30)
     host: str = "0.0.0.0"
     port: int = Field(default=8001, ge=1, le=65535)
     camera_command: str = "rpicam-still"
@@ -29,6 +34,7 @@ class Settings(BaseSettings):
     mock_image_dir: Path = EDGE_ROOT / "demo_images"
     mock_sample: str = "demo-perfect"
     lens_calibration_path: Path | None = None
+    calibration_dir: Path = EDGE_ROOT / "data" / "calibration"
     quality_min_sharpness: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
     quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
@@ -46,7 +52,22 @@ class Settings(BaseSettings):
             raise ValueError("The two LEDs and buzzer must use distinct GPIO pins")
         return self
 
-    @field_validator("capture_dir", "mock_image_dir", "local_db_path")
+    @field_validator("usb_camera_device")
+    @classmethod
+    def valid_usb_device(cls, value: str) -> str:
+        import re
+
+        if not (
+            value.isdecimal()
+            or re.fullmatch(r"/dev/video[0-9]+", value)
+            or re.fullmatch(r"/dev/v4l/by-id/[A-Za-z0-9][A-Za-z0-9_.:+-]*", value)
+        ):
+            raise ValueError("Use a camera index, /dev/videoN, or /dev/v4l/by-id/name")
+        return value
+
+    @field_validator(
+        "capture_dir", "mock_image_dir", "local_db_path", "calibration_dir"
+    )
     @classmethod
     def resolve_capture_dir(cls, value: Path) -> Path:
         """Resolve configured relative paths from edge/, even outside that folder."""

@@ -16,6 +16,7 @@ from loguru import logger
 from pydantic import ValidationError
 
 from edge_node.camera import (
+    Camera,
     CameraError,
     MockCamera,
     RpicamCamera,
@@ -24,7 +25,8 @@ from edge_node.camera import (
     create_camera,
 )
 from edge_node.config import Settings
-from edge_node.grading import AlignmentError, grade_sheet, read_calibration
+from edge_node.dashboard import install_dashboard
+from edge_node.grading import AlignmentError, grade_sheet
 from edge_node.indicators import Indicators
 from edge_node.layout import (
     TEMPLATE_IDS,
@@ -128,13 +130,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         camera = None
         logger.error("{}", exc)
 
-    def get_camera() -> MockCamera | RpicamCamera:
+    def get_camera() -> Camera:
         nonlocal camera
         with provider_lock:
             if camera is None:
                 camera = create_camera(settings)
                 logger.info("Configured camera provider recovered")
             return camera
+
+    calibration_store = install_dashboard(app, settings, get_camera)
 
     @app.get("/health")
     def health() -> JSONResponse:
@@ -157,7 +161,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except CameraError as exc:
                 available = False
                 error = str(exc)
-        elif provider is not None and shutil.which(settings.camera_command) is None:
+        elif (
+            isinstance(provider, RpicamCamera)
+            and shutil.which(settings.camera_command) is None
+        ):
             available = False
             error = "Camera command is not installed."
         elif provider is None:
@@ -172,7 +179,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(
             {
                 "status": "online" if online else "degraded",
-                "camera_mode": "mock" if settings.mock_camera else "rpicam",
+                "camera_mode": "mock"
+                if settings.mock_camera
+                else settings.camera_backend,
                 "camera_available": available,
                 "camera_status": (
                     "unavailable"
@@ -229,7 +238,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 template, answer_key, exam = app.state.store.resolve_exam(
                     grading_request
                 )
-                calibration = read_calibration(settings.lens_calibration_path)
+                calibration = calibration_store.for_grading()
                 if grading_request.student_ref:
                     app.state.store.student(grading_request.student_ref, active=True)
                 app.state.store.require_capacity()

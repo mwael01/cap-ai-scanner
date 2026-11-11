@@ -8,6 +8,20 @@
 
 ---
 
+## USB camera and local calibration
+
+USB webcams are now the default camera source. Run `make edge-usb`, then open
+`http://<server-ip>:8001/` (also `/calibration` or `/local-dashboard`) from a device
+on the same network. The page provides live alignment, measured quality tests,
+saved focus curves, and checkerboard lens calibration. Configure the camera device
+and requested resolution in `edge/.env`; actual negotiated dimensions are reported.
+See [USB camera setup and calibration](docs/19-usb-camera-and-calibration.md).
+Physical USB capture and LAN deployment are verified on the Pi at
+`http://192.168.0.144:8001/`: all 119 tests passed, and a capture/quality test took
+about 1.8 seconds. Optical calibration and physical grading accuracy remain pending;
+the one-second target is not yet met. The existing CSI provider remains available with
+`CAMERA_BACKEND=rpicam`.
+
 ## Implementation Status
 
 Implementation is proceeding through confirmed Raspberry Pi phases before model
@@ -60,6 +74,7 @@ tools and Supabase synchronization remain later milestones. Use the Pi's
 - [Offline SQLite persistence and history](docs/15-local-persistence.md)
 - [Agreed student, roster, and progress specification](docs/16-students-and-progress.md)
 - [Student foundation: APIs, printing and verification](docs/17-student-foundation.md)
+- [USB camera and local calibration workspace](docs/19-usb-camera-and-calibration.md)
 - Run `make help` for commands that are implemented now.
 
 The performance and accuracy figures below are design targets, not measured results.

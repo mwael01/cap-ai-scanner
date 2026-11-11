@@ -1,4 +1,4 @@
-"""Headless still capture using the Pi's OS-managed rpicam-still command."""
+"""Explicit USB, Raspberry Pi CSI, and disk-backed camera providers."""
 
 import argparse
 import json
@@ -246,9 +246,76 @@ class MockCamera:
         return CapturedImage(data, width, height, elapsed, preview, "mock", sample_id)
 
 
-def create_camera(settings: Settings) -> RpicamCamera | MockCamera:
+class UsbCamera:
+    """Bound each V4L2 capture in a child process, including driver open/read stalls.
+
+    A fresh device handle per request avoids stale buffered frames and is released
+    on success, failure, or timeout. The API serializes all camera users.
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def capture(
+        self, *, preview: bool = False, sample: str | None = None
+    ) -> CapturedImage:
+        if sample is not None:
+            raise SampleSelectionError("Sample selection requires MOCK_CAMERA=true.")
+        command = [
+            sys.executable,
+            "-m",
+            "edge_node.usb_capture",
+            "--device",
+            self.settings.usb_camera_device,
+            "--width",
+            str(self.settings.usb_capture_width),
+            "--height",
+            str(self.settings.usb_capture_height),
+            "--frames",
+            str(self.settings.usb_warmup_frames),
+            "--quality",
+            str(self.settings.jpeg_quality),
+        ]
+        if preview:
+            command.append("--preview")
+        started = perf_counter()
+        try:
+            result = subprocess.run(
+                command,
+                cwd=Path(__file__).resolve().parents[1],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=True,
+                timeout=self.settings.camera_timeout_s,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CameraError(
+                f"USB camera timed out after {self.settings.camera_timeout_s}s. "
+                "Reconnect the camera and close other camera applications."
+            ) from exc
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or b"").decode(errors="replace")[-1500:].strip()
+            raise CameraError(f"USB camera capture failed: {detail}") from exc
+        width, height = jpeg_dimensions(result.stdout)
+        elapsed = (perf_counter() - started) * 1000
+        logger.bind(camera_mode="usb", capture_ms=elapsed, preview=preview).info(
+            "USB camera returned {}x{} in {:.2f} ms", width, height, elapsed
+        )
+        return CapturedImage(result.stdout, width, height, elapsed, preview, "usb")
+
+
+Camera = RpicamCamera | MockCamera | UsbCamera
+
+
+def create_camera(settings: Settings) -> Camera:
     """Select the configured provider explicitly; never fall back automatically."""
-    return MockCamera(settings) if settings.mock_camera else RpicamCamera(settings)
+    if settings.mock_camera:
+        return MockCamera(settings)
+    return (
+        UsbCamera(settings)
+        if settings.camera_backend == "usb"
+        else RpicamCamera(settings)
+    )
 
 
 def main() -> int:

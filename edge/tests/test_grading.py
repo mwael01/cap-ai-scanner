@@ -154,7 +154,7 @@ class GradingTests(unittest.TestCase):
         self.assertTrue(result.report["undistortion_applied"])
         self.assertEqual(result.report["objective_score"], 10)
         for changes in (
-            {"image_width": 640},
+            {"image_width": 639},
             {"camera_matrix": [[1, 0], [0, 1]]},
             {"distortion_coefficients": [0] * 6},
             {"distortion_coefficients": [float("nan")] * 5},

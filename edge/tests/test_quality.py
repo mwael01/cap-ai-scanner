@@ -129,8 +129,8 @@ class QualityTests(unittest.TestCase):
         header_only = bytes.fromhex("ffd8ffc000110807980a2003011100021100031100ffd9")
         with self.assertRaises(CameraError):
             assess_quality(header_only, self.settings)
-        with self.assertRaisesRegex(CameraError, "not a preview"):
-            assess_quality(encode(np.zeros((480, 640), np.uint8)), self.settings)
+        with self.assertRaisesRegex(CameraError, "640x480"):
+            assess_quality(encode(np.zeros((240, 320), np.uint8)), self.settings)
 
     def test_invalid_thresholds_fail_configuration(self) -> None:
         for values in (

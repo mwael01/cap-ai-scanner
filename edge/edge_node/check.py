@@ -50,7 +50,7 @@ def main() -> int:
     parser.add_argument(
         "--require-camera-tools",
         action="store_true",
-        help="Also fail unless rpicam-still is available (run this on the Pi).",
+        help="For the rpicam backend, also require the configured camera command.",
     )
     args = parser.parse_args()
     logger.remove()
@@ -94,6 +94,7 @@ def main() -> int:
         and (
             not args.require_camera_tools
             or settings.mock_camera
+            or settings.camera_backend == "usb"
             or camera_command is not None
         )
         and demo_ready is not False

@@ -9,6 +9,7 @@ StartLimitBurst=5
 Type=simple
 User=admin
 Group=admin
+SupplementaryGroups=video
 WorkingDirectory=/home/admin/cap-ai-scanner/edge
 EnvironmentFile=-/home/admin/cap-ai-scanner/edge/.env
 Environment=PYTHONUNBUFFERED=1

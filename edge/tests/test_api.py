@@ -172,7 +172,7 @@ class DemoApiTests(unittest.TestCase):
                 )
 
     def test_live_capture_failure_does_not_select_demo_provider(self) -> None:
-        settings = Settings(_env_file=None, mock_camera=False)
+        settings = Settings(_env_file=None, mock_camera=False, camera_backend="rpicam")
         self.assertIsInstance(create_camera(settings), RpicamCamera)
         with (
             patch.object(

@@ -149,7 +149,10 @@ class CameraTests(unittest.TestCase):
             patch(
                 "edge_node.camera.Settings",
                 return_value=Settings(
-                    _env_file=None, mock_camera=False, capture_dir=Path(directory)
+                    _env_file=None,
+                    mock_camera=False,
+                    camera_backend="rpicam",
+                    capture_dir=Path(directory),
                 ),
             ),
             patch.object(RpicamCamera, "capture", return_value=captured),

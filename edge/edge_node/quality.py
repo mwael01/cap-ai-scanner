@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 from pydantic import BaseModel
 
-from edge_node.camera import CAPTURE_SIZE, CameraError, jpeg_dimensions
+from edge_node.camera import CameraError, jpeg_dimensions
 from edge_node.config import Settings
 
 EXPECTED_IDS = (0, 1, 2, 3)  # clockwise from the template's upper-left corner
@@ -108,15 +108,23 @@ def page_lighting(gray: np.ndarray, quad: np.ndarray) -> tuple[float, float]:
 
 
 def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
-    """Decode only half-resolution grayscale (~1.3MB), preserving the source JPEG."""
-    if jpeg_dimensions(jpeg) != CAPTURE_SIZE:
-        raise CameraError("Quality checks require a 2592x1944 capture, not a preview.")
+    """Bound analysis to 1296x972 while keeping native USB frame coordinates."""
+    width, height = jpeg_dimensions(jpeg)
+    if width < 640 or height < 480 or width * height > 4096 * 3072:
+        raise CameraError("Quality checks require a 640x480 to 12MP capture.")
     try:
+        reduction = 2 if width > 1296 or height > 972 else 1
         gray = cv2.imdecode(
-            np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_2
+            np.frombuffer(jpeg, dtype=np.uint8),
+            cv2.IMREAD_REDUCED_GRAYSCALE_2 if reduction == 2 else cv2.IMREAD_GRAYSCALE,
         )
-        if gray is None or gray.shape != (ANALYSIS_SIZE[1], ANALYSIS_SIZE[0]):
+        if gray is None:
             raise CameraError("JPEG pixels could not be decoded for quality checks.")
+        scale = min(1296 / gray.shape[1], 972 / gray.shape[0], 1.0)
+        if scale < 1:
+            gray = cv2.resize(
+                gray, (round(gray.shape[1] * scale), round(gray.shape[0] * scale))
+            )
         detector = cv2.aruco.ArucoDetector(
             cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         )
@@ -157,6 +165,8 @@ def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
     ):
         reject("uneven_lighting", "Remove shadows and light the page evenly.")
     report = QualityReport(
+        analysis_width=gray.shape[1],
+        analysis_height=gray.shape[0],
         accepted=not reasons,
         reasons=reasons,
         guidance=guidance,
@@ -174,7 +184,12 @@ def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
             "max_illumination_cv": settings.quality_max_illumination_cv,
         },
     )
-    return QualityInspection(report, tuple(item * 2 for item in corners), ids)
+    coordinate_scale = np.array([width / gray.shape[1], height / gray.shape[0]])
+    return QualityInspection(
+        report,
+        tuple((item * coordinate_scale).astype(np.float32) for item in corners),
+        ids,
+    )
 
 
 def assess_quality(jpeg: bytes, settings: Settings) -> QualityReport:

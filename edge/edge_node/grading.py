@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from pydantic import Field, ValidationError, model_validator
 
-from edge_node.camera import CAPTURE_SIZE, CameraError
+from edge_node.camera import CameraError
 from edge_node.layout import Schema, Template
 from edge_node.quality import QualityInspection, page_quad
 from edge_node.student_identity import read_identity
@@ -24,15 +24,20 @@ class AlignmentError(CameraError):
 
 class Calibration(Schema):
     version: Literal[1]
-    image_width: Literal[2592]
-    image_height: Literal[1944]
+    image_width: int = Field(ge=640, le=4096)
+    image_height: int = Field(ge=480, le=3072)
     camera_matrix: list[list[float]]
     distortion_coefficients: list[float] = Field(min_length=4, max_length=8)
 
     @model_validator(mode="after")
     def valid_matrix(self) -> "Calibration":
         k = np.asarray(self.camera_matrix)
-        if k.shape != (3, 3) or k[0, 0] <= 0 or k[1, 1] <= 0:
+        if (
+            k.shape != (3, 3)
+            or not np.isfinite(k).all()
+            or k[0, 0] <= 0
+            or k[1, 1] <= 0
+        ):
             raise ValueError("Calibration requires a 3x3 positive-focal-length matrix")
         if not np.allclose(k[2], [0, 0, 1]):
             raise ValueError("Invalid homogeneous camera matrix")
@@ -74,10 +79,15 @@ def warp_sheet(
 ) -> tuple[np.ndarray, float]:
     """Decode grayscale once; marker corners map to their exact print coordinates."""
     gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
-    if gray is None or gray.shape != (CAPTURE_SIZE[1], CAPTURE_SIZE[0]):
+    if gray is None:
         raise CameraError("Could not decode the full-resolution grading image")
     corners, ids = inspection.corners, inspection.ids
     if calibration is not None:
+        if gray.shape != (calibration.image_height, calibration.image_width):
+            raise CameraError(
+                "Lens calibration resolution differs from this capture. "
+                "Recalibrate at the active camera resolution."
+            )
         gray = cv2.undistort(
             gray,
             np.asarray(calibration.camera_matrix, dtype=np.float64),
