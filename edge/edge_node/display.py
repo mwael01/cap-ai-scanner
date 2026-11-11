@@ -294,6 +294,19 @@ class DisplayManager:
                 ),
                 "spi_speed_hz": self.settings.display_spi_speed_hz,
                 "init_profile": self.settings.display_init_profile,
+                "spi_mode": self.settings.display_spi_mode,
+                "bgr": self.settings.display_bgr,
+                "rotation": self.settings.display_rotation,
+                "offset": [
+                    self.settings.display_x_offset,
+                    self.settings.display_y_offset,
+                ],
+                "pins": {
+                    "cs": self.settings.display_cs_pin,
+                    "dc": self.settings.display_dc_pin,
+                    "rst": self.settings.display_rst_pin,
+                },
+                "chip_select_owner": "kernel",
             }
 
     def close(self) -> None:

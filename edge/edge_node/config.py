@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     display_hold_s: float = Field(default=5.0, ge=0.05, le=30.0)
     display_init_profile: Literal["minimal", "lcdwiki-1541"] = "lcdwiki-1541"
     display_bgr: bool = True
-    display_spi_mode: int = Field(default=0, ge=0, le=3)
+    display_spi_mode: Literal[0, 3] = 0
 
     @field_validator(
         "usb_preview_rotation", "display_rotation", "display_spi_mode", mode="before"

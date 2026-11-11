@@ -217,6 +217,8 @@ class ST7789Driver(BaseST7789):
             raise ValueError("Unknown display initialization profile.")
         if not 1_000_000 <= speed_hz <= 60_000_000:
             raise ValueError("SPI speed must be between 1 MHz and 60 MHz.")
+        if spi_mode not in (0, 3):
+            raise ValueError("ST7789 SPI mode must be 0 or 3.")
         self.spi_bus = spi_bus
         self.spi_device = spi_device
         self.dc_pin = dc_pin
@@ -234,12 +236,12 @@ class ST7789Driver(BaseST7789):
         self._initialized = False
         self._spi = self._dc = self._rst = None
 
-        self._ensure_spi_cs_mux()
-
         import spidev
         from gpiozero import OutputDevice
 
         try:
+            # The kernel/device tree owns CS, including GPIO-based chip select.
+            # Forcing CE to ALT0 disconnects cs-gpios on current Pi kernels.
             self._spi = spidev.SpiDev()
             self._spi.open(spi_bus, spi_device)
             self._spi.max_speed_hz = speed_hz
@@ -259,22 +261,6 @@ class ST7789Driver(BaseST7789):
             self._closed = True
             self._release_resources()
             raise
-
-    def _ensure_spi_cs_mux(self) -> None:
-        """Ensure the hardware SPI CS pin is in SPI alternative function mode."""
-        import shutil
-        import subprocess
-
-        pinctrl = shutil.which("pinctrl")
-        if pinctrl:
-            try:
-                subprocess.run(
-                    [pinctrl, "set", str(self.cs_pin), "a0"],
-                    check=False,
-                    capture_output=True,
-                )
-            except Exception:
-                pass
 
     def _command(self, cmd: int) -> None:
         assert self._dc is not None and self._spi is not None
@@ -313,9 +299,9 @@ class ST7789Driver(BaseST7789):
             self._command(ST7789_SLPOUT)
             time.sleep(0.120)
 
-        # 16-bit color (RGB 5-6-5)
+        # Explicit 16-bit format for both interface fields; frame payload is RGB565.
         self._command(ST7789_COLMOD)
-        self._data([0x05 if self.init_profile == "lcdwiki-1541" else 0x55])
+        self._data([0x55])
 
         # Rotation and RGB/BGR subpixel ordering (bit 3 = 0x08 for BGR)
         madctl = ROTATION_MAP[self.rotation]

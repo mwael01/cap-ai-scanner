@@ -33,16 +33,17 @@ the exact panel identity is still unconfirmed.
 
 ## Driver behavior
 
-The driver uses mode 0, 8-bit MSB-first SPI with active-low hardware chip select.
+The driver defaults to mode 0, 8-bit MSB-first SPI with kernel-owned active-low
+chip select; mode 3 is available for controlled diagnostics.
 Supported selections are SPI0.0/BCM8 and SPI0.1/BCM7. Other mappings fail clearly;
 DC and RST cannot overlap each other or the reserved SPI0 pins. Kernel-owned CE
-pins are never claimed or reset as general-purpose GPIO. The stop hook resets
+pins are never claimed, remuxed or reset by the driver. The stop hook resets
 DC and RST even when the separate indicator subsystem is disabled.
 
 Reset now holds high, low and high for 100 ms each. Software reset waits 150 ms,
 sleep-out waits 120 ms, then RGB565, rotation, inversion, normal-display and
-display-on commands are sent. The default `minimal` profile retains that
-sequence. An opt-in `lcdwiki-1541` profile uses the official MSP1541 1.54-inch
+display-on commands are sent. The `minimal` profile retains that sequence.
+The current default `lcdwiki-1541` profile uses the official MSP1541 1.54-inch
 ST7789 register table linked from the LCDWiki reference, programming porch,
 gate, power and gamma before sleep-out. This is a reference compatibility test,
 not a claim that a PCB marked `ST7789 V1.1` is an MSP1541. The driver checks the 115,200-byte framebuffer before
@@ -52,9 +53,10 @@ failure, and serializes frame writes with shutdown.
 Hardware failures remain hardware failures; they do not silently switch to a
 mock screen. `/health.display` retains configured `mode`, and adds `actual_mode`,
 `driver_available`, `init_status`, `status`, `last_error`, `render_errors`,
-`spi_device` and `spi_speed_hz`. Successful frame writes increment `render_count`;
-`init_profile` identifies the selected register sequence.
-failed writes do not. The last error remains available after a later successful
+`spi_device`, `spi_speed_hz`, `spi_mode`, `bgr`, `rotation`, `offset`, `pins` and
+`chip_select_owner`. Successful frame writes increment `render_count`; failed
+writes do not. `init_profile` identifies the selected register sequence.
+The last error remains available after a later successful
 frame, while `status` shows the current state. The camera service can continue
 when the display is unavailable.
 
@@ -85,8 +87,8 @@ Restore the original service after each test, including failures. Keep a trap in
 an SSH diagnostic wrapper so disconnects also restore it.
 
 For a controlled reference-profile comparison, add `--profile lcdwiki-1541` to
-the 1 MHz command. `DISPLAY_INIT_PROFILE=minimal` remains the service default;
-persist `lcdwiki-1541` only after a visible pass with correct colors and borders.
+the 1 MHz command. The current service default is `lcdwiki-1541`; this default
+does not establish compatibility with every board marked ST7789 V1.1.
 
 If the panel stays blank at 1 MHz, check module-side supply, reset and CS/CLK/
 MOSI/DC signaling. Do not blindly swap DC/RST, apply 5 V, or cycle unknown
@@ -164,3 +166,66 @@ until its timer ends or the operator interrupts it; a regression test verifies
 that the driver is closed only afterward. This is a diagnostic usability fix,
 not a physical display pass. Reboot recovery and the 4/8 MHz acceptance sweep
 remain pending because no visible baseline has passed.
+
+## Follow-up recovery — 2026-11-11
+
+The blank-screen fault was traced to a driver regression that ran
+`pinctrl set 8 a0` at startup. This Pi's live device tree assigns BCM8 to
+`cs-gpios`, with GPIO output function, while the SPI controller manages MOSI
+and clock in ALT0. Forcing CS to ALT0 disconnected the kernel's chip-select
+signals. The driver no longer changes the pin mux. This matches the
+[Raspberry Pi kernel driver's GPIO chip-select implementation](https://github.com/raspberrypi/linux/blob/rpi-6.18.y/drivers/spi/spi-bcm2835.c).
+
+A one-time restoration of BCM8 to its device-tree GPIO output state recovered
+selection. Read-only GPIO sampling during actual display writes changed from
+0 LOW / 2,778 HIGH samples before recovery to 216 LOW / 2,552 HIGH samples
+afterward. The team then confirmed a visible scanner screen. This fixes the
+blank screen; it does not establish correct panel rendering.
+
+The audit also found a failed systemd unit and a separate manually launched
+server. The managed unit's earlier logs contained numeric environment parsing
+errors for `DISPLAY_SPI_MODE`. The current settings parse numeric strings before
+validating modes 0 and 3. The manual server was stopped cleanly and the enabled
+`cap-edge.service` was restored, with no competing scanner process. Both
+profiles now explicitly select COLMOD 0x55 for the big-endian RGB565 payload.
+
+The following controlled comparisons did **not** clear the remaining distortion:
+
+| Comparison | Team observation |
+| --- | --- |
+| 8 MHz to 1 MHz, SPI mode 0 | Same duplicated text / colored fringes |
+| Explicit RGB565 COLMOD 0x55 | Same duplication |
+| SPI mode 3 at 1 MHz | Same duplication |
+| RGB666 / 18-bit test | Mixed colors and distorted blocks; no pass |
+| RGB565 with separately addressed eight-row tiles | Distortion remains |
+| One 115,200-byte kernel write with temporary 131,072-byte SPI buffer | Distortion remains |
+| Slow software SPI on the same pins | Physical right side still correct; left side remains wrong |
+| Minimal initializer with RGB color order | Left-side distortion remains |
+| Minimal initializer, image rotated 180°, row offset 80 | Distortion stays on the physical left side |
+
+The last observation separates the image's orientation from the affected
+physical region. A panel-specific initialization requirement or a panel-side
+fault remains possible; the tests do not establish a broken panel or a wiring
+fault. The controller has no connected readback, and the exact panel supplier
+has not been identified. A photograph of the visible corruption and the product
+link are the next useful evidence. Do not claim that changing byte packing,
+transfer fragmentation or SPI mode has fixed it.
+
+The normal scanner service was restored after diagnostics. The attached Pi
+uses hardware mode, `lcdwiki-1541`, 1 MHz, mode 0, `DISPLAY_BGR=false`, rotation
+0 and zero offsets. RGB color order matches the correctly rendered right-side
+blocks; the entire screen still has no physical acceptance pass. The temporary
+SPI buffer change was reverted to 4,096 bytes and MOSI/clock were restored to
+ALT0. Reboot acceptance and faster-clock acceptance remain pending.
+
+The final local suite passed 159 tests in 37.329 s. The Pi passed the 159-test
+recovery suite before the COLMOD change, then all 13 updated hardware protocol
+tests in 0.779 s afterward. The restored live stream delivered 49 JPEG frames
+in 5.04 s (9.73 FPS), the service had zero automatic restarts, all 12 original
+calibration files retained their hashes and the SQLite logical contents matched
+the backup. `recovery-final.json` records these checks. Simulated protocol checks
+do not verify the LCD's visible output. Source/environment and SQLite backups, the original
+calibration hashes and chip-select samples are retained under
+`edge/data/verification/display-kernel-cs-2026-11-11/` on the Pi. Staged source,
+test logs and the repeatable comparison pattern are under
+`edge/data/deployment/display-cs-recovery/`.

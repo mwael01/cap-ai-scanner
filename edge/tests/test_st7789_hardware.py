@@ -70,6 +70,42 @@ class HardwareDisplayTests(unittest.TestCase):
             {pin.info.name for pin in self.factory.pins.values()}, {"GPIO17", "GPIO27"}
         )
 
+    def test_driver_never_overrides_kernel_chip_select_mux(self) -> None:
+        # spi-bcm2835 uses cs-gpios: forcing ALT0 disconnects GPIO-controlled CS.
+        with (
+            patch("shutil.which", return_value="/usr/bin/pinctrl"),
+            patch("subprocess.run") as command,
+        ):
+            self.driver()
+        command.assert_not_called()
+
+    def test_spi_mode_environment_and_dotenv_parse_and_reject_invalid_modes(
+        self,
+    ) -> None:
+        import tempfile
+        from pathlib import Path
+
+        for mode in (0, 3):
+            with patch.dict(
+                "os.environ",
+                {"DISPLAY_MODE": "hardware", "DISPLAY_SPI_MODE": str(mode)},
+            ):
+                self.assertEqual(Settings(_env_file=None).display_spi_mode, mode)
+        for mode in (1, 2):
+            with patch.dict("os.environ", {"DISPLAY_SPI_MODE": str(mode)}):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None)
+            with self.assertRaises(ValueError):
+                self.driver(spi_mode=mode)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text(
+                "DISPLAY_MODE=hardware\nDISPLAY_SPI_MODE=0\nDISPLAY_BGR=true\n"
+            )
+            settings = Settings(_env_file=path)
+            self.assertEqual(settings.display_spi_mode, 0)
+            self.assertTrue(settings.display_bgr)
+
     def test_frame_window_and_rgb565_byte_order_and_length_guard(self) -> None:
         driver = self.driver()
         self.spi.writes.clear()
@@ -110,7 +146,7 @@ class HardwareDisplayTests(unittest.TestCase):
                 current = data[0]
             else:
                 register_data[current] = data
-        self.assertEqual(register_data[0x3A], b"\x05")
+        self.assertEqual(register_data[0x3A], b"\x55")
         self.assertEqual(register_data[0xB2], b"\x0c\x0c\x00\x33\x33")
         self.assertEqual(register_data[0xBB], b"\x19")
         self.assertEqual(register_data[0xD0], b"\xa4\xa1")
