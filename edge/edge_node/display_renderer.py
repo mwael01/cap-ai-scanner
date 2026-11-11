@@ -449,12 +449,12 @@ def render_gate(gate_state: str, message: str) -> Image.Image:
     return img
 
 
-def render_test_pattern() -> Image.Image:
+def render_test_pattern(speed_hz: int = 8_000_000) -> Image.Image:
     """Diagnostic test pattern with color bars, geometry, and resolution labels."""
     img = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # 6 Color bars
+    # Seven color bars
     colors = [
         (255, 255, 255),
         (255, 255, 0),
@@ -476,13 +476,34 @@ def render_test_pattern() -> Image.Image:
     )
     draw.text(
         (WIDTH // 2, 195),
-        "32 MHz SPI0 | RGB565",
+        f"{speed_hz / 1_000_000:g} MHz SPI0 | RGB565",
         fill=COLOR_CYAN,
         font=f,
         anchor="mm",
     )
     draw.text(
-        (WIDTH // 2, 215), "TEST PATTERN PASS", fill=COLOR_GREEN, font=f, anchor="mm"
+        (WIDTH // 2, 215),
+        "CHECK COLORS & BORDER",
+        fill=COLOR_GREEN,
+        font=f,
+        anchor="mm",
     )
+
+    draw.rectangle((0, 0, WIDTH - 1, HEIGHT - 1), outline=TEXT_WHITE)
+    for text, position, anchor in [
+        ("TL", (3, 3), "lt"),
+        ("TR", (WIDTH - 4, 3), "rt"),
+        ("BL", (3, HEIGHT - 4), "lb"),
+        ("BR", (WIDTH - 4, HEIGHT - 4), "rb"),
+    ]:
+        draw.text(
+            position,
+            text,
+            fill=(0, 0, 0),
+            stroke_fill=TEXT_WHITE,
+            stroke_width=1,
+            font=f,
+            anchor=anchor,
+        )
 
     return img

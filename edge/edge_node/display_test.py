@@ -1,11 +1,15 @@
 """CLI diagnostic tool to exercise the ST7789 display on physical hardware or mock."""
 
 import argparse
+import math
+import shutil
+import subprocess
 import sys
 import time
 from typing import Literal
 
 from loguru import logger
+from PIL import Image
 
 from edge_node import display_renderer
 from edge_node.config import Settings
@@ -27,6 +31,7 @@ def main() -> int:
         choices=[
             "all",
             "pattern",
+            "colors",
             "standby",
             "capturing",
             "quality",
@@ -50,9 +55,44 @@ def main() -> int:
         default=None,
         help="Display rotation (0, 90, 180, 270)",
     )
+    parser.add_argument(
+        "--speed-hz", type=int, help="Override SPI clock for diagnostics"
+    )
+    parser.add_argument("--x-offset", type=int, help="Override column offset")
+    parser.add_argument(
+        "--profile",
+        choices=["minimal", "lcdwiki-1541"],
+        help="Initialization profile; verify reference profiles visually",
+    )
+    parser.add_argument("--y-offset", type=int, help="Override row offset")
+    parser.add_argument(
+        "--hold-final",
+        type=float,
+        default=0,
+        help="Keep the final image visible before closing (0–600 seconds)",
+    )
+    parser.add_argument(
+        "--cycles", type=int, default=1, help="Repeat the sequence (1–12)"
+    )
     args = parser.parse_args()
+    if not math.isfinite(args.delay) or not 0.1 <= args.delay <= 30:
+        parser.error("--delay must be between 0.1 and 30 seconds")
+    if not math.isfinite(args.hold_final) or not 0 <= args.hold_final <= 600:
+        parser.error("--hold-final must be between 0 and 600 seconds")
+    if not 1 <= args.cycles <= 12:
+        parser.error("--cycles must be between 1 and 12")
+    if args.speed_hz is not None and not 1_000_000 <= args.speed_hz <= 60_000_000:
+        parser.error("--speed-hz must be between 1000000 and 60000000")
+    for offset in (args.x_offset, args.y_offset):
+        if offset is not None and not 0 <= offset <= 80:
+            parser.error("Offsets must be between 0 and 80")
 
     settings = Settings()
+    speed_hz = (
+        args.speed_hz if args.speed_hz is not None else settings.display_spi_speed_hz
+    )
+    x_offset = args.x_offset if args.x_offset is not None else settings.display_x_offset
+    y_offset = args.y_offset if args.y_offset is not None else settings.display_y_offset
     rot: Literal[0, 90, 180, 270] = (
         args.rotation if args.rotation is not None else settings.display_rotation
     )
@@ -62,8 +102,21 @@ def main() -> int:
         args.mode == "auto" and settings.display_mode == "hardware"
     )
     if is_hw:
+        if (
+            shutil.which("systemctl")
+            and subprocess.run(
+                ["systemctl", "is-active", "--quiet", "cap-edge.service"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            == 0
+        ):
+            logger.error(
+                "Stop cap-edge.service before opening its SPI display for diagnostics."
+            )
+            return 1
         try:
-            mhz = settings.display_spi_speed_hz // 1_000_000
+            mhz = speed_hz / 1_000_000
             logger.info(
                 "Initializing hardware ST7789 driver (SPI0, {} MHz, rot {}°)...",
                 mhz,
@@ -75,25 +128,40 @@ def main() -> int:
                 dc_pin=settings.display_dc_pin,
                 rst_pin=settings.display_rst_pin,
                 cs_pin=settings.display_cs_pin,
-                speed_hz=settings.display_spi_speed_hz,
+                speed_hz=speed_hz,
                 rotation=rot,
-                x_offset=settings.display_x_offset,
-                y_offset=settings.display_y_offset,
+                x_offset=x_offset,
+                y_offset=y_offset,
+                init_profile=args.profile or settings.display_init_profile,
+                bgr=settings.display_bgr,
+                spi_mode=settings.display_spi_mode,
             )
         except Exception as exc:
             logger.error("Could not open hardware SPI display: {}", exc)
-            if args.mode == "hardware":
-                return 1
-            logger.warning("Falling back to MockST7789Driver")
-            driver = MockST7789Driver(rotation=rot)
+            return 1
     else:
         logger.info("Using MockST7789Driver (in-memory)")
-        driver = MockST7789Driver(rotation=rot)
+        driver = MockST7789Driver(
+            rotation=rot,
+            bgr=settings.display_bgr,
+            spi_mode=settings.display_spi_mode,
+        )
 
     screens = []
-    if args.screen in ("all", "pattern"):
+    if args.screen in ("all", "colors"):
+        for name, color in [
+            ("RED", (255, 0, 0)),
+            ("GREEN", (0, 255, 0)),
+            ("BLUE", (0, 0, 255)),
+            ("WHITE", (255, 255, 255)),
+        ]:
+            screens.append((name, Image.new("RGB", (240, 240), color)))
+    if args.screen in ("all", "pattern", "colors"):
         screens.append(
-            ("Test Pattern & Color Bars", display_renderer.render_test_pattern())
+            (
+                "Test Pattern & Color Bars",
+                display_renderer.render_test_pattern(speed_hz),
+            )
         )
     if args.screen in ("all", "standby"):
         screens.append(
@@ -147,16 +215,27 @@ def main() -> int:
         )
 
     try:
-        for name, img in screens:
+        for name, img in screens * args.cycles:
             logger.info("Displaying: {}", name)
             t0 = time.perf_counter()
             driver.display_image(img)
             t_ms = (time.perf_counter() - t0) * 1000
             logger.info("Rendered in {:.2f} ms", t_ms)
             time.sleep(args.delay)
+        if args.hold_final:
+            logger.info(
+                "Holding the final image for {} seconds; inspect the LCD now.",
+                args.hold_final,
+            )
+            time.sleep(args.hold_final)
     except KeyboardInterrupt:
         logger.info("Display test cancelled by user")
+        return 130
+    except Exception as exc:
+        logger.error("Display transmission failed: {}", exc)
+        return 1
     finally:
+        logger.info("Closing the driver; the LCD will be switched off.")
         driver.close()
         logger.info("Display test finished; driver closed cleanly")
 

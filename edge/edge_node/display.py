@@ -44,6 +44,10 @@ class DisplayManager:
         self._closed = False
         self._render_count = 0
         self._last_render_ms = 0.0
+        self._last_error: str | None = None
+        self._render_errors = 0
+        self._status = "starting" if self.enabled else "disabled"
+        self._init_status = "pending" if self.enabled else "disabled"
         self._cached_ip = "0.0.0.0"
         self._cached_port = settings.port
         self._cached_mode_name = "AUTO-CAPTURE"
@@ -66,24 +70,29 @@ class DisplayManager:
                     x_offset=settings.display_x_offset,
                     y_offset=settings.display_y_offset,
                     pin_factory=pin_factory,
+                    init_profile=settings.display_init_profile,
+                    bgr=settings.display_bgr,
+                    spi_mode=settings.display_spi_mode,
                 )
             except Exception as exc:
                 logger.warning(
-                    "Could not open hardware ST7789 SPI ({}); using mock driver",
+                    "Could not initialize hardware ST7789: {}",
                     exc,
                 )
-                self._driver = MockST7789Driver(
-                    rotation=settings.display_rotation,
-                    x_offset=settings.display_x_offset,
-                    y_offset=settings.display_y_offset,
-                )
+                self._last_error = str(exc)
+                self._status = self._init_status = "failed"
+                self.current_screen = "unavailable"
+                return
         else:
             self._driver = MockST7789Driver(
                 rotation=settings.display_rotation,
                 x_offset=settings.display_x_offset,
                 y_offset=settings.display_y_offset,
+                bgr=settings.display_bgr,
+                spi_mode=settings.display_spi_mode,
             )
 
+        self._status = self._init_status = "ready"
         # Start decoupled worker thread
         self._worker_thread = threading.Thread(
             target=self._worker_loop, daemon=True, name="st7789_display_worker"
@@ -93,35 +102,41 @@ class DisplayManager:
 
     def _worker_loop(self) -> None:
         """Background thread executing SPI pixel transmission."""
-        while not self._closed:
-            try:
-                item = self._queue.get(timeout=0.2)
-            except queue.Empty:
-                continue
-
-            if item is None or self._closed:
-                break
-
-            screen_name, img = item
-            start_t = time.perf_counter()
-            try:
-                if self._driver is not None:
+        try:
+            while not self._closed:
+                try:
+                    item = self._queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                try:
+                    if item is None or self._closed:
+                        break
+                    screen_name, img = item
+                    start_t = time.perf_counter()
+                    assert self._driver is not None
                     self._driver.display_image(img)
-                self._render_count += 1
-                self._last_render_ms = (time.perf_counter() - start_t) * 1000.0
-                self.current_screen = screen_name
-            except Exception as exc:
-                logger.warning("Error rendering frame to ST7789: {}", exc)
-            finally:
-                self._queue.task_done()
+                    with self._lock:
+                        self._render_count += 1
+                        self._last_render_ms = (time.perf_counter() - start_t) * 1000.0
+                        self.current_screen = screen_name
+                        self._status = "ready"
+                except Exception as exc:
+                    with self._lock:
+                        self._last_error = str(exc)
+                        self._render_errors += 1
+                        self._status = "failed"
+                    logger.warning("Error rendering frame to ST7789: {}", exc)
+                finally:
+                    self._queue.task_done()
+        finally:
+            self._close_driver()
 
     def _submit(self, screen_name: str, img: Image.Image) -> None:
         """Enqueue new frame, dropping stale pending frames if queue is saturated."""
-        if not self.enabled or self._closed:
+        if not self.enabled or self._closed or self._driver is None:
             return
 
         with self._lock:
-            self.current_screen = screen_name
             # If queue is full, drop oldest frame to preserve latest UI state
             if self._queue.full():
                 try:
@@ -259,6 +274,26 @@ class DisplayManager:
                 "render_count": self._render_count,
                 "last_render_ms": round(self._last_render_ms, 2),
                 "is_mock": isinstance(self._driver, MockST7789Driver),
+                "actual_mode": "disabled"
+                if not self.enabled
+                else (
+                    "mock"
+                    if isinstance(self._driver, MockST7789Driver)
+                    else "hardware"
+                    if self._driver is not None
+                    else "unavailable"
+                ),
+                "driver_available": self._driver is not None and not self._closed,
+                "init_status": self._init_status,
+                "status": "closed" if self._closed else self._status,
+                "last_error": self._last_error,
+                "render_errors": self._render_errors,
+                "spi_device": (
+                    f"/dev/spidev{self.settings.display_spi_bus}."
+                    f"{self.settings.display_spi_device}"
+                ),
+                "spi_speed_hz": self.settings.display_spi_speed_hz,
+                "init_profile": self.settings.display_init_profile,
             }
 
     def close(self) -> None:
@@ -274,11 +309,22 @@ class DisplayManager:
                 pass
 
         if hasattr(self, "_worker_thread") and self._worker_thread.is_alive():
-            self._worker_thread.join(timeout=1.0)
+            self._worker_thread.join(timeout=3.0)
+            if self._worker_thread.is_alive():
+                with self._lock:
+                    self._last_error = (
+                        "Display transfer still finishing; "
+                        "worker will release hardware."
+                    )
+                return
 
+        self._close_driver()
+
+    def _close_driver(self) -> None:
         if self._driver is not None:
             try:
                 self._driver.close()
             except Exception as exc:
+                self._last_error = str(exc)
                 logger.warning("Error closing ST7789 driver: {}", exc)
             self._driver = None

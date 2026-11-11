@@ -142,9 +142,32 @@ class ResetOutputTests(unittest.TestCase):
             call(7, 25, 0),
             call(7, 27, 0),
             call(7, 17, 0),
-            call(7, 8, 0),
         ]
         self.assertEqual(native.gpio_claim_output.call_args_list, expected)
+        native.gpiochip_close.assert_called_once_with(7)
+
+    def test_display_cleanup_runs_with_indicators_disabled_and_never_claims_cs(
+        self,
+    ) -> None:
+        native = SimpleNamespace(
+            SET_PULL_DOWN=64,
+            gpiochip_open=Mock(return_value=7),
+            gpio_claim_output=Mock(),
+            gpio_free=Mock(),
+            gpio_claim_input=Mock(),
+            gpiochip_close=Mock(),
+        )
+        settings = Settings(
+            _env_file=None, indicator_mode="disabled", display_mode="hardware"
+        )
+        with (
+            patch.dict(sys.modules, {"lgpio": native}),
+            patch("edge_node.reset_outputs.Settings", return_value=settings),
+        ):
+            self.assertEqual(main(), 0)
+        self.assertEqual(
+            native.gpio_claim_output.call_args_list, [call(7, 27, 0), call(7, 17, 0)]
+        )
         native.gpiochip_close.assert_called_once_with(7)
 
 

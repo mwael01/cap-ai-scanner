@@ -49,7 +49,7 @@ edge-usb:
 	cd edge && MOCK_CAMERA=false CAMERA_BACKEND=usb $(UV) run --locked --no-sync python -m edge_node
 
 edge-display-test:
-	cd edge && $(UV) run --locked --no-sync python -m edge_node.display_test
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.display_test $(DISPLAY_TEST_ARGS)
 
 demo-images:
 	cd edge && $(UV) run --locked --no-sync python ../templates/generate_demo_images.py

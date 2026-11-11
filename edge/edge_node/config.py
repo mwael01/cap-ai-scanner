@@ -63,13 +63,18 @@ class Settings(BaseSettings):
     display_dc_pin: int = Field(default=27, ge=2, le=27)
     display_rst_pin: int = Field(default=17, ge=2, le=27)
     display_cs_pin: int = Field(default=8, ge=2, le=27)
-    display_spi_speed_hz: int = Field(default=32_000_000, ge=1_000_000, le=60_000_000)
+    display_spi_speed_hz: int = Field(default=8_000_000, ge=1_000_000, le=60_000_000)
     display_rotation: Literal[0, 90, 180, 270] = 0
     display_x_offset: int = Field(default=0, ge=-100, le=100)
     display_y_offset: int = Field(default=0, ge=-100, le=100)
     display_hold_s: float = Field(default=5.0, ge=0.05, le=30.0)
+    display_init_profile: Literal["minimal", "lcdwiki-1541"] = "lcdwiki-1541"
+    display_bgr: bool = True
+    display_spi_mode: int = Field(default=0, ge=0, le=3)
 
-    @field_validator("usb_preview_rotation", "display_rotation", mode="before")
+    @field_validator(
+        "usb_preview_rotation", "display_rotation", "display_spi_mode", mode="before"
+    )
     @classmethod
     def parse_preview_rotation(cls, value: int | str) -> int:
         """Environment and dotenv sources provide numeric literals as strings."""
@@ -77,6 +82,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def distinct_indicator_pins(self) -> "Settings":
+        if self.display_enabled and self.display_mode == "hardware":
+            from edge_node.st7789 import validate_spi_selection
+
+            validate_spi_selection(
+                self.display_spi_bus, self.display_spi_device, self.display_cs_pin
+            )
+            if {self.display_dc_pin, self.display_rst_pin} & {7, 8, 9, 10, 11}:
+                raise ValueError("Display DC/RST must not use reserved SPI0 pins.")
         pins: list[tuple[str, int]] = []
         if self.buzzer_enabled:
             pins.append(("buzzer_pin", self.buzzer_pin))

@@ -84,7 +84,7 @@ class ST7789DisplayTests(unittest.TestCase):
         self.addCleanup(manager.close)
 
         manager.show_accepted("Alice", "1001", 10.0, 10.0, "100%", 200.0)
-        time.sleep(0.05)
+        manager._queue.join()
         self.assertEqual(manager.current_screen, "accepted")
 
         # After hold_s (0.25s), should return to standby

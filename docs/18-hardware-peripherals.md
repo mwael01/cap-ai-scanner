@@ -167,7 +167,8 @@ sequenceDiagram
 * **Display Technology:** 1.54-inch IPS LCD, Wide Viewing Angle ($178^\circ$).
 * **Resolution:** $240 \times 240\text{ pixels}$, 65K Full RGB Colors.
 * **Driver IC:** Sitronix ST7789V.
-* **Bus Interface:** 4-Wire Serial Peripheral Interface (SPI0), tested up to $40\text{ MHz}$ bus clock.
+* **Bus Interface:** 4-Wire Serial Peripheral Interface (SPI0). Diagnose at 1 MHz;
+  the conservative software default is 8 MHz. A physical speed pass is required.
 * **Power Supply:** 3.3V DC via Pin 1 ($\le 40\text{ mA}$ with backlight active).
 
 ### 4.2 Software Rendering Pipeline
@@ -178,7 +179,7 @@ and writes raw framebuffers over `/dev/spidev0.0`:
 [Edge Event / Telemetry]
         │
         ▼
-[Pillow RGBA Canvas (240x240)] ──► [RGB565 Byte Conversion] ──► [Linux SPI0 @ 40MHz] ──► [ST7789 LCD]
+[Pillow RGB Canvas (240x240)] ──► [RGB565 Byte Conversion] ──► [Linux SPI0] ──► [ST7789 LCD]
 ```
 
 ### 4.3 On-Screen Display State Machine
@@ -240,5 +241,7 @@ stateDiagram-v2
 * **Feedback Architecture:** Visual feedback is rendered entirely on the ST7789 display ($240 \times 240$ IPS LCD), paired with synchronized acoustic beeps from the BCM23 buzzer; discrete LEDs on BCM24/BCM25 are fully disconnected and unasserted.
 * **Audio:** Buzzer emits a clean, audible $250\text{ ms}$ tone without loading the Pi GPIO pad or inducing voltage drops on the 3.3V rail.
 * **Lighting:** BCM12 energizes the LED strip immediately before exposure, stabilizes illumination across the sheet, and switches off immediately after capture.
-* **Display:** ST7789 renders 60fps status screens, updates IP address and grading scores within $150\text{ ms}$ of completion, and consumes $< 15\text{ MB}$ RSS memory.
+* **Display:** Render state changes on a background worker. Record actual latency
+  and memory during physical acceptance; 60 FPS is not established. See
+  [display wiring and initialization diagnostics](22-display-diagnostics.md).
 * **Reliability:** All existing 108 tests pass on both laptop and Raspberry Pi. Unsupervised service stop or reboot leaves BCM12 and BCM23 low with pull-down bias.
