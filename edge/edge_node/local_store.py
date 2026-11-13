@@ -24,6 +24,7 @@ from edge_node.student_models import StudentError
 from edge_node.student_progress import ProgressStore
 from edge_node.student_schema import migrate_v1, objective_definitions
 from edge_node.student_store import StudentStore
+from edge_node.sync_store import SyncStore
 
 SCHEMA_VERSION = 2
 SCHEMA = """
@@ -96,7 +97,7 @@ def exam_snapshot(
     }
 
 
-class LocalStore(StudentStore, ImportStore, ProgressStore):
+class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore):
     def __init__(self, path: Path, min_free_mb: int = 128) -> None:
         self.path = path
         self.min_free_mb = min_free_mb
@@ -151,6 +152,7 @@ class LocalStore(StudentStore, ImportStore, ProgressStore):
                         self._migration_backup = str(
                             migrate_v1(db, self.path, self.min_free_mb)
                         )
+                    self.ensure_sync_tables(db)
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
                 self._initialized = True
             except (sqlite3.Error, OSError) as exc:

@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
     "gpiozero>=2,<3",
+    "httpx>=0.28,<1",
     "loguru>=0.7,<1",
     "numpy>=2,<3",
     "opencv-python-headless>=4.10,<5",

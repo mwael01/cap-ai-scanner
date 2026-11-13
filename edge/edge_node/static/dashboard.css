@@ -680,6 +680,35 @@ footer {
   overflow-x: auto;
   white-space: pre-wrap;
 }
+.sync-conflicts {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.conflict-card {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.conflict-diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  font-size: 12px;
+}
+.conflict-diff pre {
+  margin: 4px 0 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.04);
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

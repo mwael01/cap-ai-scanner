@@ -689,6 +689,126 @@ for (const button of document.querySelectorAll("button[data-periph]")) {
     }),
   );
 }
+function renderSync(status, conflictsData) {
+  const configured = !!status.configured;
+  $("sync-pill").textContent = configured
+    ? status.enabled
+      ? "Configured · Auto ON"
+      : "Configured · Manual"
+    : "Not configured";
+  $("sync-pill").classList.toggle("good", configured);
+  $("sync-meta").textContent = configured
+    ? `Bucket: ${status.bucket || "exam-scans"} · interval: ${status.interval_s ?? 30}s · last sync: ${status.last_sync_at || "never"}`
+    : "Set SUPABASE_URL and SUPABASE_ANON_KEY in edge/.env to enable cloud sync.";
+
+  const totalPending = status.total_pending ?? 0;
+  $("sync-pending-pill").textContent = `${totalPending} pending`;
+  $("sync-pending-pill").classList.toggle("good", totalPending === 0);
+  const counts = status.pending_counts || {};
+  const breakdown = Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k}: ${n}`)
+    .join(" · ");
+  $("sync-pending-meta").textContent =
+    breakdown || "All local records and images are synced.";
+
+  const openCount = status.open_conflicts ?? conflictsData?.count ?? 0;
+  $("sync-conflicts-pill").textContent = `${openCount} open`;
+  $("sync-conflicts-pill").classList.toggle("good", openCount === 0);
+  $("sync-conflicts-meta").textContent =
+    openCount === 0
+      ? "No unresolved sync conflicts."
+      : `${openCount} conflict(s) require teacher resolution.`;
+
+  const list = $("sync-conflicts-list");
+  list.replaceChildren();
+  const items = conflictsData?.items || [];
+  list.hidden = items.length === 0;
+  for (const item of items) {
+    const card = document.createElement("article");
+    card.className = "conflict-card";
+    const head = document.createElement("div");
+    head.className = "card-head";
+    const title = document.createElement("strong");
+    title.textContent = `${item.table_name} · ${item.conflict_type} (${item.entity_id.slice(0, 8)}…)`;
+    const tools = document.createElement("div");
+    tools.className = "toolbar";
+    for (const [choice, label] of [
+      ["local", "Keep local"],
+      ["remote", "Keep remote"],
+    ]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = label;
+      btn.addEventListener("click", () =>
+        action(async () => {
+          await request(`/sync/conflicts/${item.id}/resolve`, "POST", {
+            choice,
+          });
+          await refreshSync();
+          notice(`Resolved ${item.table_name} conflict using ${choice} data.`);
+        }),
+      );
+      tools.append(btn);
+    }
+    head.append(title, tools);
+    const diff = document.createElement("div");
+    diff.className = "conflict-diff";
+    for (const [heading, payload] of [
+      ["Local", item.local_data],
+      ["Remote", item.remote_data],
+    ]) {
+      const col = document.createElement("div");
+      const lbl = document.createElement("strong");
+      lbl.textContent = heading;
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(payload, null, 2);
+      col.append(lbl, pre);
+      diff.append(col);
+    }
+    card.append(head, diff);
+    list.append(card);
+  }
+  $("sync-log").textContent = JSON.stringify(status, null, 2);
+}
+async function refreshSync() {
+  const [status, conflicts] = await Promise.all([
+    request("/sync/status"),
+    request("/sync/conflicts?status=open"),
+  ]);
+  renderSync(status, conflicts);
+}
+$("sync-refresh").addEventListener("click", () =>
+  action(async () => {
+    await refreshSync();
+    notice("Refreshed Supabase sync status.");
+  }),
+);
+$("sync-run").addEventListener("click", () =>
+  action(async () => {
+    $("sync-run").disabled = true;
+    try {
+      const response = await fetch("/sync/run", {
+        method: "POST",
+        cache: "no-store",
+        signal: AbortSignal.timeout(120000),
+      });
+      const result = await response.json();
+      const conflicts = await request("/sync/conflicts?status=open");
+      renderSync(result, conflicts);
+      $("sync-log").textContent = JSON.stringify(result, null, 2);
+      if (!response.ok || !result.ok) {
+        notice(result.error || "Supabase sync failed.", true);
+      } else {
+        notice(
+          `Sync complete: pushed ${result.pushed ?? 0}, uploaded ${result.images_uploaded ?? 0} image(s).`,
+        );
+      }
+    } finally {
+      $("sync-run").disabled = false;
+    }
+  }),
+);
 async function initialize() {
   await action(async () => {
     const info = await request("/camera/info");
@@ -732,6 +852,7 @@ async function initialize() {
     }
     renderScanner(await request("/scanner/status"));
     renderPeripherals(await request("/peripherals/status"));
+    await refreshSync();
     scannerEvents = new EventSource("/scanner/events");
     scannerEvents.onmessage = (event) => renderScanner(JSON.parse(event.data));
     let saved;

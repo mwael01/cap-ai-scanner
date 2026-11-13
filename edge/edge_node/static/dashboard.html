@@ -32,7 +32,8 @@
         <a href="#camera">Camera &amp; quality</a
         ><a href="#lens">Lens calibration</a
         ><a href="#evidence">Test history</a
-        ><a href="#peripherals">Peripherals</a>
+        ><a href="#peripherals">Peripherals</a
+        ><a href="#sync">Cloud sync</a>
       </nav>
       <div id="notice" role="status" aria-live="polite">
         Reading camera configuration…
@@ -485,6 +486,57 @@
         </div>
         <pre id="peripherals-log" class="peripherals-log">
 Peripheral status will appear here.</pre
+        >
+      </section>
+      <section
+        id="sync"
+        class="peripherals-section"
+        aria-labelledby="sync-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">CLOUD PERSISTENCE / 05</p>
+            <h2 id="sync-heading">Supabase cloud sync</h2>
+          </div>
+          <div class="toolbar">
+            <button id="sync-refresh" type="button">Refresh sync status</button
+            ><button id="sync-run" class="primary" type="button">
+              Sync now
+            </button>
+          </div>
+        </div>
+        <div class="peripherals-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Supabase connection</h3>
+              <span id="sync-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="sync-meta">
+              Checking Supabase configuration…
+            </p>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Pending queue</h3>
+              <span id="sync-pending-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="sync-pending-meta">
+              Local records and images waiting for upload.
+            </p>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Sync conflicts</h3>
+              <span id="sync-conflicts-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="sync-conflicts-meta">
+              Concurrent edits or duplicate student codes.
+            </p>
+          </article>
+        </div>
+        <div id="sync-conflicts-list" class="sync-conflicts" hidden></div>
+        <pre id="sync-log" class="peripherals-log">
+Sync status will appear here.</pre
         >
       </section>
       <footer>

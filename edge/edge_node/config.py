@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     display_bgr: bool = True
     display_spi_mode: Literal[0, 3] = 0
 
+    # Supabase Cloud Sync (Milestone 8)
+    supabase_url: str | None = None
+    supabase_anon_key: str | None = None
+    supabase_bucket: str = "exam-scans"
+    sync_enabled: bool = False
+    sync_interval_s: float = Field(default=30.0, ge=5.0, le=3600.0)
+    sync_timeout_s: float = Field(default=10.0, ge=1.0, le=60.0)
+
     @field_validator(
         "usb_preview_rotation", "display_rotation", "display_spi_mode", mode="before"
     )

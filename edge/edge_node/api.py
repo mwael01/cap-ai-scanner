@@ -49,6 +49,8 @@ from edge_node.runtime import Outcome, RuntimeStats
 from edge_node.scanner import install_scanner
 from edge_node.student_api import router as student_router
 from edge_node.student_models import StudentConflict, StudentError, StudentNotFound
+from edge_node.sync_api import sync_router
+from edge_node.sync_worker import SyncWorker
 
 
 def system_telemetry() -> dict[str, object]:
@@ -97,9 +99,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             port=settings.port,
         )
         scanner.start()
+        app.state.sync_worker.start()
         try:
             yield
         finally:
+            app.state.sync_worker.close()
             scanner.close()
             if isinstance(camera, UsbCamera):
                 camera.close()
@@ -117,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.capture_lock = Lock()
     app.state.last_capture = None
     app.state.store = LocalStore(settings.local_db_path, settings.local_min_free_mb)
+    app.state.sync_worker = SyncWorker(app.state.store, settings)
     app.state.runtime = RuntimeStats()
     provider_lock = Lock()
 
@@ -225,6 +230,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "indicators": indicators,
                 "lighting": lighting,
                 "display": app.state.display.snapshot(),
+                "sync": app.state.sync_worker.status(),
                 "runtime": app.state.runtime.snapshot(),
                 "storage": storage,
                 **system_telemetry(),
@@ -851,4 +857,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     scanner = install_scanner(app, settings, get_camera, analyze_queued)
     app.state.scanner = scanner
     app.include_router(student_router)
+    app.include_router(sync_router)
     return app
