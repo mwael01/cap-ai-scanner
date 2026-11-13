@@ -25,6 +25,10 @@ help:
 	@echo "make edge-display-test      Run ST7789 SPI display diagnostic test"
 	@echo "make edge-peripherals-test  Run buzzer, LED, lighting, and display self-test"
 	@echo "make supabase-push          Push SQL migrations to the linked Supabase project"
+	@echo "make backend-setup          Install locked backend heavy-AI dependencies"
+	@echo "make backend                Start the FastAPI heavy-AI service on port 7860"
+	@echo "make backend-check          Run ruff lint and format checks on backend/"
+	@echo "make backend-test           Run backend pytest suite"
 	@echo "make exam-template  Generate printable A4 PDF/PNG and synthetic grading fixtures"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
@@ -95,9 +99,22 @@ check:
 test: edge-check
 	cd edge && $(UV) run --locked --no-sync python -m unittest discover -s tests -v
 
-.PHONY: test-camera-ui supabase-push
+.PHONY: test-camera-ui supabase-push backend-setup backend backend-check backend-test
 test-camera-ui:
 	node --test edge/tests/test_camera_view.mjs
 
 supabase-push:
 	supabase db push
+
+backend-setup:
+	cd backend && $(UV) sync --locked
+
+backend:
+	cd backend && $(UV) run --locked --no-sync uvicorn app.main:app --host 0.0.0.0 --port 7860
+
+backend-check:
+	cd backend && $(UV) run --locked --no-sync ruff check .
+	cd backend && $(UV) run --locked --no-sync ruff format --check .
+
+backend-test:
+	cd backend && $(UV) run --locked --no-sync pytest -v

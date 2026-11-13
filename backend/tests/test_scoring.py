@@ -1,0 +1,305 @@
+"""Unit and API tests for Milestone 9 heavy AI scoring & revision safety."""
+
+from __future__ import annotations
+
+import base64
+import json
+from typing import Any
+
+import cv2
+import httpx
+import numpy as np
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.db.supabase import SupabaseBackendClient
+from app.main import create_app
+from app.ml.grader import RubricSpec, SemanticRubricGrader
+from app.ml.line_segmenter import segment_lines
+
+
+def _make_crop_bytes(num_lines: int) -> bytes:
+    height = max(60, 40 * max(1, num_lines) + 20)
+    img = np.full((height, 360, 3), 255, dtype=np.uint8)
+    for i in range(num_lines):
+        y = 30 + i * 40
+        cv2.putText(
+            img,
+            f"Line {i + 1} mitochondria",
+            (15, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (20, 20, 20),
+            2,
+        )
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    return buf.tobytes()
+
+
+class FakeSupabaseStore:
+    """In-memory PostgREST + exam-scans bucket handler for httpx.MockTransport."""
+
+    def __init__(self) -> None:
+        self.exams: dict[str, dict[str, Any]] = {}
+        self.submissions: dict[str, dict[str, Any]] = {}
+        self.revisions: list[dict[str, Any]] = []
+        self.images: list[dict[str, Any]] = []
+        self.objects: dict[str, bytes] = {}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        params = dict(request.url.params)
+
+        if path == "/rest/v1/submissions" and request.method == "GET":
+            sid = params["id"].removeprefix("eq.")
+            row = self.submissions.get(sid)
+            return httpx.Response(200, json=[row] if row else [])
+
+        if path == "/rest/v1/submissions" and request.method == "PATCH":
+            sid = params["id"].removeprefix("eq.")
+            expected = int(params["revision"].removeprefix("eq."))
+            row = self.submissions.get(sid)
+            if row is None or int(row["revision"]) != expected:
+                return httpx.Response(200, json=[])
+            patch = json.loads(request.content.decode("utf-8"))
+            row.update(patch)
+            return httpx.Response(200, json=[row])
+
+        if path == "/rest/v1/exams" and request.method == "GET":
+            eid = params["id"].removeprefix("eq.")
+            row = self.exams.get(eid)
+            return httpx.Response(200, json=[row] if row else [])
+
+        if path == "/rest/v1/grading_revisions" and request.method == "GET":
+            sid = params["submission_ref"].removeprefix("eq.")
+            rows = sorted(
+                [r for r in self.revisions if r["submission_ref"] == sid],
+                key=lambda r: r["revision_number"],
+            )
+            return httpx.Response(200, json=rows)
+
+        if path == "/rest/v1/grading_revisions" and request.method == "POST":
+            row = json.loads(request.content.decode("utf-8"))
+            self.revisions.append(row)
+            return httpx.Response(201, json=[row])
+
+        if path == "/rest/v1/submission_images" and request.method == "GET":
+            sid = params["submission_id"].removeprefix("eq.")
+            rows = [i for i in self.images if i["submission_id"] == sid]
+            return httpx.Response(200, json=rows)
+
+        if path.startswith("/storage/v1/object/public/exam-scans/"):
+            obj_key = path.removeprefix("/storage/v1/object/public/exam-scans/")
+            if obj_key not in self.objects:
+                return httpx.Response(404, json={"error": "not found"})
+            return httpx.Response(200, content=self.objects[obj_key])
+
+        return httpx.Response(404, json={"error": f"Unhandled {request.method} {path}"})
+
+
+def test_line_segmenter_single_multi_and_blank() -> None:
+    blank = _make_crop_bytes(0)
+    assert segment_lines(blank) == []
+
+    single = _make_crop_bytes(1)
+    assert len(segment_lines(single)) == 1
+
+    multi = _make_crop_bytes(3)
+    assert len(segment_lines(multi)) == 3
+
+
+def test_grader_fuzzy_ocr_typo_and_negation() -> None:
+    grader = SemanticRubricGrader(
+        model_id="mock",
+        model_dir=Settings().grader_model_dir,
+        fuzzy_threshold=85,
+        mock_mode=True,
+    )
+    rubric = RubricSpec(
+        question_id="q11",
+        max_points=4.0,
+        model_answer=(
+            "Mitochondria generate ATP through cellular respiration and oxidative "
+            "phosphorylation."
+        ),
+        required_keywords=["mitochondria", "ATP", "cellular respiration"],
+        synonyms={"ATP": ["adenosine triphosphate"]},
+    )
+
+    # 1-letter OCR slip ("mitochondrla") should still match via rapidfuzz >= 85
+    good = grader.grade(
+        "The mitochondrla produces ATP during cellular respiration.", rubric
+    )
+    assert good.matched_concepts == ["mitochondria", "ATP", "cellular respiration"]
+    assert good.missing_concepts == []
+    assert good.awarded_points >= 3.25
+
+    # Explicit negation should penalize and flag contradiction
+    neg = grader.grade(
+        "Mitochondria do not produce ATP in cellular respiration.", rubric
+    )
+    assert neg.contradiction_penalty > 0
+    assert neg.awarded_points < good.awarded_points
+
+
+def test_inline_score_heavy_and_health() -> None:
+    settings = Settings(mock_models=True)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        h = client.get("/health")
+        assert h.status_code == 200
+        assert h.json()["mock_models"] is True
+
+        crop_b64 = base64.b64encode(_make_crop_bytes(2)).decode("ascii")
+        res = client.post(
+            "/score-heavy",
+            json={
+                "rubrics": [
+                    {
+                        "question_id": "q13",
+                        "max_points": 5.0,
+                        "model_answer": "Hyperpolarization closes calcium channels.",
+                        "required_keywords": ["hyperpolarization", "calcium"],
+                        "image_base64": crop_b64,
+                        "mock_ocr_text": (
+                            "Hyperpolarization closes voltage-gated calcium channels."
+                        ),
+                    }
+                ]
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["persisted"] is False
+        assert body["earned_points"] >= 4.0
+        assert body["ocr_ms"] >= 0.0
+        assert body["grading_ms"] >= 0.0
+        assert body["total_ms"] >= 0.0
+
+
+def test_supabase_revision_preservation_and_regrade() -> None:
+    store = FakeSupabaseStore()
+    exam_id = "e" * 32
+    sub_id = "1" * 32
+    rev1_id = "r" * 32
+
+    store.exams[exam_id] = {
+        "id": exam_id,
+        "assessment_ref": "a" * 32,
+        "active_questions_json": [
+            {"id": "q1", "kind": "mcq", "max_points": 2.0},
+            {"id": "q11", "kind": "short_answer", "max_points": 4.0},
+        ],
+    }
+    store.revisions.append(
+        {
+            "id": rev1_id,
+            "submission_ref": sub_id,
+            "exam_id": exam_id,
+            "revision_number": 1,
+            "earned_points": 2.0,
+            "max_points": 6.0,
+            "answers_json": [
+                {
+                    "question_id": "q1",
+                    "awarded_points": 2.0,
+                    "max_points": 2.0,
+                    "kind": "mcq",
+                }
+            ],
+            "feedback_json": {},
+            "source": "automated",
+        }
+    )
+    store.submissions[sub_id] = {
+        "id": sub_id,
+        "exam_id": exam_id,
+        "active_grading_revision_ref": rev1_id,
+        "grading_status": "needs_review",
+        "revision": 1,
+    }
+    crop_path = f"crops/{exam_id}/{sub_id}/q11.jpg"
+    store.images.append(
+        {"submission_id": sub_id, "name": "q11.jpg", "storage_path": crop_path}
+    )
+    store.objects[crop_path] = _make_crop_bytes(1)
+
+    supa = SupabaseBackendClient(
+        "https://example.supabase.co",
+        "anon",
+        transport=httpx.MockTransport(store.handler),
+    )
+    app = create_app(Settings(mock_models=True), supabase_client=supa)
+    with TestClient(app) as client:
+        # 1. Score q11 and merge with q1 MCQ score
+        res = client.post(
+            "/score-heavy",
+            json={
+                "submission_id": sub_id,
+                "rubrics": [
+                    {
+                        "question_id": "q11",
+                        "model_answer": "Osmosis moves water across a membrane.",
+                        "required_keywords": ["osmosis", "water", "membrane"],
+                        "mock_ocr_text": "Osmosis moves water across a membrane.",
+                    }
+                ],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["persisted"] is True
+        assert body["revision_number"] == 2
+        assert body["grading_status"] == "final"
+        assert body["earned_points"] == 6.0  # 2.0 MCQ + 4.0 written
+        assert store.submissions[sub_id]["revision"] == 2
+
+        # 2. Simulate teacher correction; automated regrade must refuse without force
+        teacher_rev_id = "t" * 32
+        store.revisions.append(
+            {
+                "id": teacher_rev_id,
+                "submission_ref": sub_id,
+                "exam_id": exam_id,
+                "revision_number": 3,
+                "earned_points": 5.0,
+                "max_points": 6.0,
+                "answers_json": store.revisions[-1]["answers_json"],
+                "feedback_json": {"q11": "Teacher adjusted"},
+                "source": "teacher",
+            }
+        )
+        store.submissions[sub_id]["active_grading_revision_ref"] = teacher_rev_id
+
+        blocked = client.post(
+            f"/regrade/{sub_id}",
+            json={
+                "rubrics": [
+                    {
+                        "question_id": "q11",
+                        "model_answer": "Osmosis moves water.",
+                        "required_keywords": ["osmosis", "water"],
+                    }
+                ]
+            },
+        )
+        assert blocked.status_code == 409
+
+        # 3. With force_regrade_teacher=true, appends revision 4 while keeping 1-3
+        forced = client.post(
+            f"/regrade/{sub_id}",
+            json={
+                "force_regrade_teacher": True,
+                "rubrics": [
+                    {
+                        "question_id": "q11",
+                        "model_answer": "Osmosis moves water.",
+                        "required_keywords": ["osmosis", "water"],
+                    }
+                ],
+            },
+        )
+        assert forced.status_code == 200
+        assert forced.json()["revision_number"] == 4
+        assert len(store.revisions) == 4

@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     sync_enabled: bool = False
     sync_interval_s: float = Field(default=30.0, ge=5.0, le=3600.0)
     sync_timeout_s: float = Field(default=10.0, ge=1.0, le=60.0)
+    backend_url: str | None = None
 
     @field_validator(
         "usb_preview_rotation", "display_rotation", "display_spi_mode", mode="before"

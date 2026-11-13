@@ -1,0 +1,46 @@
+sample_id,question_id,student_answer,human_score,max_points,rubric_level,notes
+s01,q11,"Mitochondria generate ATP during aerobic cellular respiration using oxygen as the final electron acceptor in the electron transport chain.",4.0,4.0,4,Complete model-level answer
+s02,q11,"Mitochondria produce ATP through cellular respiration, and oxygen accepts electrons at the end of the ETC.",4.0,4.0,4,Uses ETC synonym
+s03,q11,"In mitochondria, oxidative phosphorylation makes adenosine triphosphate while oxygen serves as the final electron acceptor.",4.0,4.0,4,Uses adenosine triphosphate synonym
+s04,q11,"The mitochondrla makes ATP in cellular respiration using oxygen at the electron transport chain.",4.0,4.0,4,1-letter OCR slip test (mitochondrla)
+s05,q11,"Mitochondria create ATP for the cell using oxygen in respiration.",3.0,4.0,3,Missing explicit electron transport chain
+s06,q11,"Oxygen is needed by mitochondria to produce energy currency ATP.",3.0,4.0,3,Missing ETC detail
+s07,q11,"Mitochondria break down glucose to make ATP in the cell.",2.0,4.0,2,Missing oxygen and ETC
+s08,q11,"Cellular respiration happens in mitochondria to release energy.",2.0,4.0,2,Missing ATP term, oxygen, and ETC
+s09,q11,"Cells need energy to stay alive.",1.0,4.0,1,Minimal vague answer
+s10,q11,"Mitochondria do not produce ATP and do not use oxygen.",0.0,4.0,0,Explicit scientific contradiction
+s11,q12,"Osmosis is water moving across a selectively permeable membrane; in a hypertonic solution water leaves the animal cell so it shrinks.",4.0,4.0,4,Complete model-level answer
+s12,q12,"Water diffuses across a semipermeable membrane during osmosis, causing an animal cell in a hypertonic solution to crenate.",4.0,4.0,4,Uses semipermeable + crenate synonyms
+s13,q12,"In a hypertonic solution, water moves out through the cell membrane and the animal cell shrivels.",3.5,4.0,4,Strong response using shrivels synonym
+s14,q12,"Osmosis moves water out of the cell in a hypertonic solution so it shrinks.",3.0,4.0,3,Missing explicit membrane mention
+s15,q12,"Water crosses the membrane in osmosis when solutions differ.",2.0,4.0,2,Missing hypertonic and shrink outcome
+s16,q12,"A hypertonic solution has more solute outside the cell.",1.5,4.0,2,Defines hypertonic only
+s17,q12,"Water moves inside cells.",1.0,4.0,1,Minimal vague mention of water
+s18,q12,"In a hypertonic solution water enters the cell and it bursts.",0.0,4.0,0,Misconception: cell bursts in hypertonic
+s19,q13,"Light isomerizes retinal in rhodopsin, activating transducin and PDE which lowers cGMP, closing sodium channels and causing hyperpolarization.",5.0,5.0,5,Complete 5-step transduction cascade
+s20,q13,"When rhodopsin absorbs light, transducin activates phosphodiesterase to break down cGMP, so Na+ channels close and the rod cell undergoes hyperpolarization.",5.0,5.0,5,Uses PDE and Na+ channels synonyms
+s21,q13,"Rhodopsin activates transducin, reducing cGMP so gated channels close and the membrane hyperpolarizes.",4.0,5.0,4,Covers all 5 concepts concisely
+s22,q13,"Light hits rhodopsin and lowers cGMP, which closes sodium channels and leads to hyperpolarization.",4.0,5.0,4,Missing transducin intermediate
+s23,q13,"Rhodopsin triggers a drop in cGMP inside the rod cell, resulting in hyperpolarization.",3.0,5.0,3,Missing transducin and sodium channels
+s24,q13,"Light activates rhodopsin and closes sodium channels in the photoreceptor.",2.5,5.0,3,Missing transducin, cGMP, and hyperpolarization term
+s25,q13,"Rhodopsin detects light and causes hyperpolarization of the rod cell.",2.0,5.0,2,Missing transducin, cGMP, and channels
+s26,q13,"Photoreceptors respond to light by changing ion channels.",1.0,5.0,1,Minimal conceptual mention
+s27,q13,"Light hits rhodopsin and does not cause hyperpolarization.",0.0,5.0,0,Explicit negation of hyperpolarization
+s28,q13,"",0.0,5.0,0,Blank response
+s29,q11,"",0.0,4.0,0,Blank response
+s30,q12,"Osmosis is water moving across a membrane; in hypertonic solution the cell loses water.",3.5,4.0,4,Uses loses water synonym
+s31,q11,"In the mitochondrion, O2 accepts electrons from the ETC to synthesize adenosine tri-phosphate.",4.0,4.0,4,Tests O2 + mitochondrion + ETC + hyphenated ATP synonyms
+s32,q11,"Anaerobic respiration uses oxygen in mitochondria to make ATP.",2.0,4.0,2,Misconception trap: anaerobic uses oxygen
+s33,q11,"Cells make energy in cytoplasm without using mitochondria or oxygen.",0.5,4.0,1,Mostly off-target + negates mitochondria/oxygen
+s34,q11,"Oxidative phosphorylation in mitochondria requires oxygen.",3.0,4.0,3,Covers 3 of 4 concepts cleanly
+s35,q11,"Glucose is broken down in the stomach for energy.",0.0,4.0,0,Off-topic response
+s36,q12,"Osmosls is diffusion of water across a plasma membrane; in concentrated salt solution the cell shrinks.",4.0,4.0,4,OCR typo osmosls + plasma membrane + concentrated salt solution
+s37,q12,"Water leaves the animal cell through its selectively permeable membrane and it decreases in volume.",3.5,4.0,4,Paraphrased shrink outcome without word hypertonic
+s38,q12,"In a hypertonic medium the cell swells because salt enters.",0.0,4.0,0,Misconception: cell swells in hypertonic
+s39,q12,"Osmosis only happens in plant cells, never animal cells.",0.5,4.0,1,Incorrect claim with osmosis keyword
+s40,q12,"H2O moves across a semipermeable membrane toward higher solute concentration, making the animal cell shrivel.",4.0,4.0,4,Tests H2O + semipermeable + shrivel synonyms
+s41,q13,"Photons activate rhodopsin and G-protein transducin; PDE breaks down cyclic GMP so cGMP-gated channels close and hyperpolarize the rod.",5.0,5.0,5,Tests G-protein + cyclic GMP + cGMP-gated channels synonyms
+s42,q13,"Light hits rhodopsin, cGNP drops, sodium channels close, causing hyperpolarisation.",4.0,5.0,4,OCR typo cGNP + UK spelling hyperpolarisation
+s43,q13,"Light depolarizes the rod photoreceptor by opening sodium channels when cGMP increases.",0.0,5.0,0,Multiple misconceptions: depolarizes + channels open + cGMP increases
+s44,q13,"Rhodopsin is a pigment in the eye that senses dark and light.",1.0,5.0,1,Minimal definition of rhodopsin only
+s45,q13,"Transducin activates PDE to reduce cGMP, closing cation channels and making the membrane potential more negative.",4.5,5.0,5,Synonym-rich answer without exact word hyperpolarization

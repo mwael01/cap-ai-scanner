@@ -1,0 +1,5 @@
+{
+  "status": "pending_colab_export",
+  "note": "Populate with exported Colab evaluation metrics (omr_eval_metrics.json, trocr_eval_metrics.json, essay_eval_metrics.json) after training runs.",
+  "artifacts": {}
+}
