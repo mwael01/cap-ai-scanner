@@ -159,6 +159,8 @@ class SyncWorker:
                             pulled[outcome] += 1
 
                 pending = self.store.pending_for_push()
+                pending_exam_ids = {str(e["id"]) for e in pending["exams"]}
+                deferred_assessment_points: list[tuple[str, dict[str, Any]]] = []
 
                 # 1. Versioned metadata tables (support optimistic revision checks)
                 for table in (
@@ -173,6 +175,13 @@ class SyncWorker:
                         if self.store.has_open_conflict(table, eid):
                             continue
                         payload = _serialize_row(table, row)
+                        defer_points_exam = (
+                            table == "assessments"
+                            and payload.get("points_exam_id") in pending_exam_ids
+                        )
+                        if defer_points_exam:
+                            full_payload = dict(payload)
+                            payload["points_exam_id"] = None
                         try:
                             rev = int(row.get("revision", 1))
                             if rev > 1:
@@ -187,8 +196,11 @@ class SyncWorker:
                                         raise
                             else:
                                 client.upsert_row(table, payload)
-                            self.store.mark_entity_synced(table, eid)
-                            pushed += 1
+                            if defer_points_exam:
+                                deferred_assessment_points.append((eid, full_payload))
+                            else:
+                                self.store.mark_entity_synced(table, eid)
+                                pushed += 1
                         except RevisionConflictError as exc:
                             self.store.record_conflict(
                                 table_name=table,
@@ -210,6 +222,12 @@ class SyncWorker:
                     eid = str(row["id"])
                     client.upsert_row("exams", _serialize_row("exams", row))
                     self.store.mark_entity_synced("exams", eid)
+                    pushed += 1
+
+                # 2b. Link assessments.points_exam_id now that exams exist
+                for eid, full_payload in deferred_assessment_points:
+                    client.upsert_row("assessments", full_payload)
+                    self.store.mark_entity_synced("assessments", eid)
                     pushed += 1
 
                 # 3. Assignments & class links

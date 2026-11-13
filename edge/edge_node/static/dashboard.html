@@ -33,7 +33,11 @@
         ><a href="#lens">Lens calibration</a
         ><a href="#evidence">Test history</a
         ><a href="#peripherals">Peripherals</a
-        ><a href="#sync">Cloud sync</a>
+        ><a href="#sync">Cloud sync</a
+        ><a href="#roster">Students &amp; CSV</a
+        ><a href="#groups">Groups &amp; assignments</a
+        ><a href="#review">Review &amp; corrections</a
+        ><a href="#progress">Student progress</a>
       </nav>
       <div id="notice" role="status" aria-live="polite">
         Reading camera configuration…
@@ -538,6 +542,298 @@ Peripheral status will appear here.</pre
         <pre id="sync-log" class="peripherals-log">
 Sync status will appear here.</pre
         >
+      </section>
+      <section
+        id="roster"
+        class="peripherals-section"
+        aria-labelledby="roster-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TEACHER WORKSPACE / 06</p>
+            <h2 id="roster-heading">Students &amp; CSV import</h2>
+          </div>
+          <div class="toolbar">
+            <button id="roster-refresh" type="button">Refresh roster</button>
+          </div>
+        </div>
+        <div class="workspace-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Student roster</h3>
+              <span id="roster-count-pill" class="pill">0 students</span>
+            </div>
+            <div class="toolbar">
+              <input
+                id="roster-search"
+                type="search"
+                placeholder="Search ID or name…"
+              />
+              <select id="roster-class-filter">
+                <option value="">All classes</option>
+              </select>
+              <label class="inline-check">
+                <input id="roster-archived" type="checkbox" /> Archived
+              </label>
+            </div>
+            <form id="student-create-form" class="inline-form">
+              <input
+                id="stu-code"
+                type="text"
+                placeholder="School ID (e.g. 0017)"
+                required
+              />
+              <input id="stu-name" type="text" placeholder="Full name" required />
+              <input id="stu-email" type="email" placeholder="Email (optional)" />
+              <button type="submit" class="primary">Add student</button>
+            </form>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="roster-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>CSV roster import</h3>
+              <a
+                href="/students/local/import/template"
+                class="text-link"
+                download="students_template.csv"
+                >Download template ↗</a
+              >
+            </div>
+            <p class="caption">
+              Preview changes before committing. Existing emails are preserved if
+              blank.
+            </p>
+            <div class="toolbar">
+              <input id="csv-file" type="file" accept=".csv,text/csv" />
+            </div>
+            <textarea
+              id="csv-text"
+              rows="5"
+              placeholder="student_id,name,email&#10;0021,Nour El-Din,nour@stem.edu"
+            ></textarea>
+            <div class="toolbar">
+              <button id="csv-preview-btn" type="button">Preview import</button>
+              <button id="csv-commit-btn" type="button" class="primary" disabled>
+                Commit import
+              </button>
+            </div>
+            <pre id="csv-preview-log" class="peripherals-log">
+No CSV preview yet.</pre
+            >
+          </article>
+        </div>
+      </section>
+
+      <section
+        id="groups"
+        class="peripherals-section"
+        aria-labelledby="groups-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TEACHER WORKSPACE / 07</p>
+            <h2 id="groups-heading">Groups, assessments &amp; assignments</h2>
+          </div>
+          <div class="toolbar">
+            <button id="groups-refresh" type="button">Refresh groups</button>
+          </div>
+        </div>
+        <div class="peripherals-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Classes</h3>
+              <span id="classes-pill" class="pill">0</span>
+            </div>
+            <form id="class-create-form" class="inline-form">
+              <input id="cls-code" type="text" placeholder="Code (e.g. 12C)" required />
+              <input id="cls-name" type="text" placeholder="Class name" required />
+              <button type="submit">Add class</button>
+            </form>
+            <ul id="classes-list" class="compact-list"></ul>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Subjects</h3>
+              <span id="subjects-pill" class="pill">0</span>
+            </div>
+            <form id="subject-create-form" class="inline-form">
+              <input id="sub-code" type="text" placeholder="Code (e.g. CHM-12)" required />
+              <input id="sub-name" type="text" placeholder="Subject name" required />
+              <button type="submit">Add subject</button>
+            </form>
+            <ul id="subjects-list" class="compact-list"></ul>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Assessments &amp; assignments</h3>
+              <span id="assessments-pill" class="pill">0</span>
+            </div>
+            <select id="assessment-select"></select>
+            <div class="toolbar">
+              <button id="assessment-close-btn" type="button">Close assessment</button>
+              <button id="assessment-reopen-btn" type="button">Reopen</button>
+            </div>
+            <div class="inline-form">
+              <select id="assign-class-select">
+                <option value="">Assign to class…</option>
+              </select>
+              <button id="assign-class-btn" type="button">Assign class</button>
+            </div>
+            <div class="inline-form">
+              <select id="assign-student-select">
+                <option value="">Assign to student…</option>
+              </select>
+              <button id="assign-student-btn" type="button">Assign student</button>
+            </div>
+            <ul id="assignments-list" class="compact-list"></ul>
+          </article>
+        </div>
+      </section>
+
+      <section
+        id="review"
+        class="peripherals-section"
+        aria-labelledby="review-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TEACHER WORKSPACE / 08</p>
+            <h2 id="review-heading">Unassigned review &amp; teacher corrections</h2>
+          </div>
+          <div class="toolbar">
+            <label class="inline-check">
+              <input id="review-unassigned-only" type="checkbox" checked />
+              Unassigned only
+            </label>
+            <button id="review-refresh" type="button">Refresh queue</button>
+          </div>
+        </div>
+        <div class="workspace-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Scan queue</h3>
+              <span id="review-count-pill" class="pill">0 scans</span>
+            </div>
+            <ul id="review-queue" class="compact-list"></ul>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Submission inspector</h3>
+              <span id="review-status-pill" class="pill">Select a scan</span>
+            </div>
+            <div id="review-detail" hidden>
+              <img
+                id="review-annotated-img"
+                class="review-thumb"
+                alt="Annotated exam sheet"
+                hidden
+              />
+              <p id="review-meta" class="caption"></p>
+              <div class="inline-form">
+                <select id="link-student-select"></select>
+                <input
+                  id="link-reason"
+                  type="text"
+                  value="Teacher manual verification"
+                  placeholder="Link reason"
+                />
+                <button id="link-student-btn" type="button">Link student</button>
+              </div>
+              <form id="teacher-review-form" class="review-form">
+                <div id="review-question-inputs" class="question-inputs"></div>
+                <div class="inline-form">
+                  <input
+                    id="rev-reason"
+                    type="text"
+                    placeholder="Correction reason (required)"
+                    required
+                  />
+                  <input
+                    id="rev-reviewer"
+                    type="text"
+                    value="Teacher"
+                    placeholder="Reviewer"
+                  />
+                  <label class="inline-check">
+                    <input id="rev-finalize" type="checkbox" checked /> Finalize
+                  </label>
+                  <button type="submit" class="primary">Save correction</button>
+                </div>
+              </form>
+              <pre id="review-history-log" class="peripherals-log"></pre>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section
+        id="progress"
+        class="peripherals-section"
+        aria-labelledby="progress-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TEACHER WORKSPACE / 09</p>
+            <h2 id="progress-heading">Individual student progress &amp; reports</h2>
+          </div>
+          <div class="toolbar">
+            <select id="progress-student-select"></select>
+            <button id="progress-refresh" type="button">Load progress</button>
+            <a id="progress-csv-link" class="text-link" href="#" hidden
+              >Download CSV ↗</a
+            >
+            <button id="progress-print-btn" type="button" class="primary">
+              Print / Save PDF
+            </button>
+          </div>
+        </div>
+        <p id="progress-freshness" class="caption">
+          Metadata freshness: checking local sync state…
+        </p>
+        <div class="peripherals-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Points-weighted average</h3>
+              <span id="prog-avg-pill" class="pill">—</span>
+            </div>
+            <p id="prog-points-meta" class="caption">—</p>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Status summary</h3>
+              <span id="prog-counts-pill" class="pill">—</span>
+            </div>
+            <p id="prog-status-meta" class="caption">
+              Final, pending, missing, and withdrawn assignments.
+            </p>
+          </article>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Assessment</th>
+                <th>Subject</th>
+                <th>Status</th>
+                <th>Score</th>
+                <th>Updated</th>
+              </tr>
+            </thead>
+            <tbody id="progress-tbody"></tbody>
+          </table>
+        </div>
       </section>
       <footer>
         <span>Capstone exhibition prototype · Edge camera lab</span

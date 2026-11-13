@@ -24,6 +24,7 @@ help:
 	@echo "make edge-verify-students EDGE_URL=http://<pi-ip>:8001  Verify roster/import/review/progress APIs"
 	@echo "make edge-display-test      Run ST7789 SPI display diagnostic test"
 	@echo "make edge-peripherals-test  Run buzzer, LED, lighting, and display self-test"
+	@echo "make edge-seed              Seed idempotent exhibition demo data locally"
 	@echo "make supabase-push          Push SQL migrations to the linked Supabase project"
 	@echo "make backend-setup          Install locked backend heavy-AI dependencies"
 	@echo "make backend                Start the FastAPI heavy-AI service on port 7860"
@@ -99,9 +100,12 @@ check:
 test: edge-check
 	cd edge && $(UV) run --locked --no-sync python -m unittest discover -s tests -v
 
-.PHONY: test-camera-ui supabase-push backend-setup backend backend-check backend-test
+.PHONY: test-camera-ui supabase-push backend-setup backend backend-check backend-test edge-seed frontend-install frontend-dev frontend-build frontend-test
 test-camera-ui:
 	node --test edge/tests/test_camera_view.mjs
+
+edge-seed:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.seed_demo
 
 supabase-push:
 	supabase db push
@@ -114,6 +118,18 @@ backend:
 
 backend-check:
 	cd backend && $(UV) run --locked --no-sync ruff check .
+
+frontend-install:
+	cd frontend && npm install
+
+frontend-dev:
+	cd frontend && npm run dev
+
+frontend-build:
+	cd frontend && npm run build
+
+frontend-test:
+	cd frontend && npm test
 	cd backend && $(UV) run --locked --no-sync ruff format --check .
 
 backend-test:

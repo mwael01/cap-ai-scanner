@@ -79,6 +79,10 @@ def install_dashboard(
     def camera_view_script() -> FileResponse:
         return FileResponse(STATIC / "camera-view.js", headers=NO_CACHE)
 
+    @app.get("/assets/roster-workspace.js")
+    def roster_workspace_script() -> FileResponse:
+        return FileResponse(STATIC / "roster-workspace.js", headers=NO_CACHE)
+
     @app.get("/camera/info")
     def camera_info() -> JSONResponse:
         devices = []

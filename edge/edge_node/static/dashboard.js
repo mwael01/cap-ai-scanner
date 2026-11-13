@@ -1,6 +1,7 @@
 /* Local assets only. Preview requests and operator actions share one queue. */
 "use strict";
 import { orientImage, rotateGrid } from "./camera-view.js";
+import { initRosterWorkspace } from "./roster-workspace.js";
 const $ = (id) => document.getElementById(id);
 let live = false,
   busy = false,
@@ -853,6 +854,8 @@ async function initialize() {
     renderScanner(await request("/scanner/status"));
     renderPeripherals(await request("/peripherals/status"));
     await refreshSync();
+    const rosterWorkspace = initRosterWorkspace({ request, action, notice });
+    await rosterWorkspace.refreshAll();
     scannerEvents = new EventSource("/scanner/events");
     scannerEvents.onmessage = (event) => renderScanner(JSON.parse(event.data));
     let saved;

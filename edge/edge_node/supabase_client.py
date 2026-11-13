@@ -46,6 +46,8 @@ class SupabaseClient:
 
     def _raise_for_error(self, response: httpx.Response, context: str) -> None:
         if response.status_code == 409:
+            if '"23503"' in response.text:
+                raise SupabaseError(f"{context}: HTTP 409 {response.text}")
             raise RevisionConflictError(f"{context}: HTTP 409 {response.text}")
         if response.is_error:
             raise SupabaseError(

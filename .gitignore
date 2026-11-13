@@ -32,6 +32,7 @@ frontend/dist/
 
 # IDE / Environment
 # .env
+frontend/.env
 .vscode/
 .idea/
 
