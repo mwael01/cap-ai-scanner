@@ -31,7 +31,8 @@
       <nav class="tabs" aria-label="Workspace">
         <a href="#camera">Camera &amp; quality</a
         ><a href="#lens">Lens calibration</a
-        ><a href="#evidence">Test history</a>
+        ><a href="#evidence">Test history</a
+        ><a href="#peripherals">Peripherals</a>
       </nav>
       <div id="notice" role="status" aria-live="polite">
         Reading camera configuration…
@@ -404,6 +405,87 @@
             </table>
           </div>
         </div>
+      </section>
+      <section
+        id="peripherals"
+        class="peripherals-section"
+        aria-labelledby="peripherals-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">HARDWARE DIAGNOSTICS / 04</p>
+            <h2 id="peripherals-heading">Peripherals &amp; feedback test</h2>
+          </div>
+          <div class="toolbar">
+            <button id="peripherals-refresh" type="button">Refresh status</button
+            ><button id="peripherals-test-all" class="primary" type="button">
+              Test all peripherals
+            </button>
+          </div>
+        </div>
+        <div class="peripherals-grid">
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Buzzer &amp; LEDs</h3>
+              <span id="ind-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="ind-meta">
+              BCM23 buzzer · BCM24 green · BCM25 red
+            </p>
+            <div class="toolbar">
+              <button type="button" data-periph="indicators" data-state="accepted">
+                Accepted (Green + Beep)</button
+              ><button type="button" data-periph="indicators" data-state="rejected">
+                Rejected (Red + Beep)</button
+              ><button type="button" data-periph="indicators" data-state="error">
+                Error</button
+              ><button type="button" data-periph="indicators" data-state="idle">
+                Idle / Off
+              </button>
+            </div>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>ST7789 SPI Display</h3>
+              <span id="disp-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="disp-meta">240×240 IPS LCD on SPI0</p>
+            <div class="toolbar">
+              <button type="button" data-periph="display" data-state="pattern">
+                Test pattern</button
+              ><button type="button" data-periph="display" data-state="standby">
+                Standby</button
+              ><button type="button" data-periph="display" data-state="capturing">
+                Capturing</button
+              ><button type="button" data-periph="display" data-state="quality">
+                Quality</button
+              ><button type="button" data-periph="display" data-state="accepted">
+                Accepted</button
+              ><button type="button" data-periph="display" data-state="rejected">
+                Rejected
+              </button>
+            </div>
+          </article>
+          <article class="peripheral-card">
+            <div class="card-head">
+              <h3>Scan Box Lighting</h3>
+              <span id="light-pill" class="pill">—</span>
+            </div>
+            <p class="caption" id="light-meta">BCM12 LED strip switch</p>
+            <div class="toolbar">
+              <button type="button" data-periph="lighting" data-state="pulse">
+                Pulse (0.5s)</button
+              ><button type="button" data-periph="lighting" data-state="on">
+                Turn ON</button
+              ><button type="button" data-periph="lighting" data-state="off">
+                Turn OFF
+              </button>
+            </div>
+          </article>
+        </div>
+        <pre id="peripherals-log" class="peripherals-log">
+Peripheral status will appear here.</pre
+        >
       </section>
       <footer>
         <span>Capstone exhibition prototype · Edge camera lab</span

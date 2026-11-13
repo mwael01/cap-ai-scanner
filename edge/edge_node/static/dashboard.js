@@ -637,6 +637,58 @@ $("auto-exam").addEventListener("change", () =>
     );
   }),
 );
+function renderPeripherals(data) {
+  const ind = data.indicators || {};
+  const disp = data.display || {};
+  const light = data.lighting || {};
+  $("ind-pill").textContent = ind.available
+    ? `${ind.mode} · ${ind.state}`
+    : `${ind.mode || "disabled"}`;
+  $("ind-pill").classList.toggle("good", !!ind.available);
+  $("ind-meta").textContent =
+    `BCM${ind.pins_bcm?.buzzer ?? 23} buzzer (${ind.buzzer_type ?? "active"}) · BCM${ind.pins_bcm?.green_led ?? 24} green · BCM${ind.pins_bcm?.red_led ?? 25} red`;
+
+  $("disp-pill").textContent = disp.driver_available
+    ? `${disp.mode} · ${disp.current_screen}`
+    : `${disp.mode || "disabled"}`;
+  $("disp-pill").classList.toggle("good", !!disp.driver_available);
+  $("disp-meta").textContent =
+    `ST7789 SPI · renders: ${disp.render_count ?? 0} · last: ${disp.last_render_ms ?? "—"} ms`;
+
+  $("light-pill").textContent = light.available
+    ? `${light.mode} · ${light.on ? "ON" : "OFF"}`
+    : `${light.mode || "disabled"}`;
+  $("light-pill").classList.toggle("good", !!light.available);
+  $("light-meta").textContent =
+    `BCM${light.pin_bcm ?? 12} LED strip · warmup: ${light.warmup_ms ?? 80} ms`;
+
+  $("peripherals-log").textContent = JSON.stringify(data, null, 2);
+}
+$("peripherals-refresh").addEventListener("click", () =>
+  action(async () => {
+    renderPeripherals(await request("/peripherals/status"));
+  }),
+);
+$("peripherals-test-all").addEventListener("click", () =>
+  action(async () => {
+    renderPeripherals(
+      await request("/peripherals/test", "POST", { target: "all" }),
+    );
+    notice("Triggered peripheral test across buzzer, LEDs, display, and lighting.");
+  }),
+);
+for (const button of document.querySelectorAll("button[data-periph]")) {
+  button.addEventListener("click", () =>
+    action(async () => {
+      const target = button.dataset.periph;
+      const state = button.dataset.state;
+      renderPeripherals(
+        await request("/peripherals/test", "POST", { target, state }),
+      );
+      notice(`Peripheral test: ${target} -> ${state}`);
+    }),
+  );
+}
 async function initialize() {
   await action(async () => {
     const info = await request("/camera/info");
@@ -679,6 +731,7 @@ async function initialize() {
       $("auto-exam").append(option);
     }
     renderScanner(await request("/scanner/status"));
+    renderPeripherals(await request("/peripherals/status"));
     scannerEvents = new EventSource("/scanner/events");
     scannerEvents.onmessage = (event) => renderScanner(JSON.parse(event.data));
     let saved;

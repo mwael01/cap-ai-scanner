@@ -477,7 +477,6 @@ class StudentTests(unittest.TestCase):
         settings = Settings(
             _env_file=None,
             mock_camera=True,
-            indicator_mode="mock",
             local_db_path=self.path,
             local_min_free_mb=0,
         )

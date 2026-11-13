@@ -189,8 +189,6 @@ class GradingApiTests(unittest.TestCase):
             Settings(
                 _env_file=None,
                 mock_camera=True,
-                indicator_mode="mock",
-                buzzer_enabled=False,
                 local_db_path=Path(directory) / "scanner_local.db",
             )
         )

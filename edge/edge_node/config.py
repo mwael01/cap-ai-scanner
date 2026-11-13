@@ -47,13 +47,13 @@ class Settings(BaseSettings):
     quality_min_sharpness: float = Field(default=120.0, gt=0, allow_inf_nan=False)
     quality_min_brightness: float = Field(default=100.0, gt=0, le=255)
     quality_max_illumination_cv: float = Field(default=0.10, gt=0, le=1)
-    indicator_mode: Literal["disabled", "mock", "gpio"] = "disabled"
     green_led_pin: int = Field(default=24, ge=2, le=27)
     red_led_pin: int = Field(default=25, ge=2, le=27)
     buzzer_pin: int = Field(default=23, ge=2, le=27)
-    buzzer_enabled: bool = True
     buzzer_type: Literal["active", "passive"] = "active"
     indicator_gpio_chip: int = Field(default=0, ge=0)
+    lighting_pin: int = Field(default=12, ge=2, le=27)
+    lighting_warmup_ms: int = Field(default=80, ge=0, le=2000)
 
     # 1.54" SPI ST7789 Display Subsystem (Milestone 7.8)
     display_enabled: bool = True
@@ -90,15 +90,16 @@ class Settings(BaseSettings):
             )
             if {self.display_dc_pin, self.display_rst_pin} & {7, 8, 9, 10, 11}:
                 raise ValueError("Display DC/RST must not use reserved SPI0 pins.")
-        pins: list[tuple[str, int]] = []
-        if self.buzzer_enabled:
-            pins.append(("buzzer_pin", self.buzzer_pin))
+        pins: list[tuple[str, int]] = [
+            ("buzzer_pin", self.buzzer_pin),
+            ("lighting_pin", self.lighting_pin),
+            ("green_led_pin", self.green_led_pin),
+            ("red_led_pin", self.red_led_pin),
+        ]
         if self.display_enabled:
             pins.append(("display_dc_pin", self.display_dc_pin))
             pins.append(("display_rst_pin", self.display_rst_pin))
             pins.append(("display_cs_pin", self.display_cs_pin))
-        pins.append(("green_led_pin", self.green_led_pin))
-        pins.append(("red_led_pin", self.red_led_pin))
 
         seen: dict[int, str] = {}
         for name, pin in pins:

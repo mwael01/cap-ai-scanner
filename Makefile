@@ -22,6 +22,8 @@ help:
 	@echo "make edge-verify-grading EDGE_URL=http://<pi-ip>:8001 GRADING_CAPTURES=30  Check local OMR and timing"
 	@echo "make edge-verify-persistence EDGE_URL=http://<pi-ip>:8001  Save and verify synthetic offline records"
 	@echo "make edge-verify-students EDGE_URL=http://<pi-ip>:8001  Verify roster/import/review/progress APIs"
+	@echo "make edge-display-test      Run ST7789 SPI display diagnostic test"
+	@echo "make edge-peripherals-test  Run buzzer, LED, lighting, and display self-test"
 	@echo "make exam-template  Generate printable A4 PDF/PNG and synthetic grading fixtures"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
@@ -44,12 +46,15 @@ edge:
 edge-mock:
 	cd edge && MOCK_CAMERA=true $(UV) run --locked --no-sync python -m edge_node
 
-.PHONY: edge-usb edge-display-test
+.PHONY: edge-usb edge-display-test edge-peripherals-test
 edge-usb:
 	cd edge && MOCK_CAMERA=false CAMERA_BACKEND=usb $(UV) run --locked --no-sync python -m edge_node
 
 edge-display-test:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.display_test $(DISPLAY_TEST_ARGS)
+
+edge-peripherals-test:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.peripherals_test $(PERIPHERALS_TEST_ARGS)
 
 demo-images:
 	cd edge && $(UV) run --locked --no-sync python ../templates/generate_demo_images.py

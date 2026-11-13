@@ -57,22 +57,13 @@ def verify(url: str) -> dict[str, object]:
         set(CASES) <= {sample["id"] for sample in health["available_samples"]},
         "Phase 4 demo catalog is missing; deploy it and restart the service",
     )
-    indicator_mode = health.get("indicators", {}).get("mode", "disabled")
+    indicator_mode = health.get("indicators", {}).get("mode", "mock")
     tones_started = health.get("indicators", {}).get("success_tones_started", 0)
     failure_tones = health.get("indicators", {}).get("failure_tones_started", 0)
-    buzzer_enabled = health.get("indicators", {}).get("buzzer_enabled", True)
 
     def check_feedback(feedback: dict, accepted: bool, capture_id: str) -> None:
-        if indicator_mode not in ("mock", "gpio"):
-            return
         require(feedback["mode"] == indicator_mode, "Feedback mode changed")
         require(feedback["available"], "Feedback is unavailable")
-        require(
-            feedback.get("buzzer_enabled", True) == buzzer_enabled,
-            "Buzzer mode changed",
-        )
-        if not buzzer_enabled:
-            require(not feedback["tone_playing"], "Disabled buzzer started playing")
         require(
             feedback["state"] == ("accepted" if accepted else "rejected"),
             "Feedback state disagrees with quality",
@@ -84,7 +75,7 @@ def verify(url: str) -> dict[str, object]:
         if not feedback["feedback_active"]:
             require(not green and not red, "LED remained on after feedback ended")
         require(
-            feedback["tone_playing"] == (buzzer_enabled and (green or red)),
+            feedback["tone_playing"] == (green or red),
             "Buzzer and LED phases disagree",
         )
         require(feedback["capture_id"] == capture_id, "Stale indicator capture ID")
@@ -112,8 +103,8 @@ def verify(url: str) -> dict[str, object]:
             report["quality"]["accepted"] == (not reasons), f"{sample}: wrong decision"
         )
         require(report["capture_id"] == headers["x-capture-id"], f"{sample}: wrong ID")
-        tones_started += int(not reasons and buzzer_enabled)
-        failure_tones += int(bool(reasons) and buzzer_enabled)
+        tones_started += int(not reasons)
+        failure_tones += int(bool(reasons))
         check_feedback(report.get("indicators", {}), not reasons, report["capture_id"])
         status, body, headers, capture_trip = request(
             "POST", f"/capture?sample={sample}"
@@ -133,8 +124,8 @@ def verify(url: str) -> dict[str, object]:
                 f"{sample}: no reasons",
             )
         capture_id = headers["x-capture-id"]
-        tones_started += int(not reasons and buzzer_enabled)
-        failure_tones += int(bool(reasons) and buzzer_enabled)
+        tones_started += int(not reasons)
+        failure_tones += int(bool(reasons))
         status, body, _, _ = request("GET", f"/preview?sample={sample}")
         require(status == 200, f"{sample}: preview unavailable after capture")
         require(
@@ -179,7 +170,6 @@ def verify(url: str) -> dict[str, object]:
         "url": url,
         "status": "pass",
         "indicator_mode": indicator_mode,
-        "buzzer_enabled": buzzer_enabled,
         "quality_ms_mean": round(statistics.mean(durations), 2),
         "quality_ms_max": max(durations),
         "cases": records,

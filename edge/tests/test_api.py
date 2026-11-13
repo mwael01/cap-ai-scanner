@@ -30,9 +30,7 @@ class DemoApiTests(unittest.TestCase):
                 os.environ, {"LOCAL_DB_PATH": str(Path(directory) / "scanner_local.db")}
             )
         )
-        self.settings = Settings(
-            _env_file=None, mock_camera=True, indicator_mode="mock"
-        )
+        self.settings = Settings(_env_file=None, mock_camera=True)
         self.app = create_app(self.settings)
         self.client = self.enterContext(TestClient(self.app))
         self.process = patch("edge_node.camera.subprocess.run").start()
@@ -347,10 +345,13 @@ class DemoApiTests(unittest.TestCase):
         self,
     ) -> None:
         factory = MockFactory(pin_class=MockPWMPin)
-        settings = Settings(_env_file=None, mock_camera=True, indicator_mode="gpio")
+        settings = Settings(_env_file=None, mock_camera=True)
 
-        def simulated_gpio(config: Settings) -> Indicators:
-            return Indicators(config, pin_factory=factory)
+        def simulated_gpio(config: Settings, enabled: bool = True) -> Indicators:
+            ind = Indicators(config, pin_factory=factory, enabled=enabled)
+            if enabled:
+                ind.mode = "gpio"
+            return ind
 
         with (
             patch("edge_node.api.Indicators", side_effect=simulated_gpio),
@@ -370,30 +371,6 @@ class DemoApiTests(unittest.TestCase):
             self.assertTrue(health.json()["camera_available"])
             self.assertEqual(health.json()["indicators"]["mode"], "gpio")
             self.assertIn("GPIO lost", health.json()["indicators"]["detail"])
-
-    def test_led_feedback_can_run_with_the_buzzer_disabled(self) -> None:
-        settings = Settings(
-            _env_file=None,
-            mock_camera=True,
-            indicator_mode="mock",
-            green_led_pin=24,
-            red_led_pin=25,
-            buzzer_pin=23,
-            buzzer_enabled=False,
-        )
-        with TestClient(create_app(settings)) as client:
-            for sample, accepted in (("demo-perfect", True), ("demo-dark", False)):
-                report = client.post("/quality", params={"sample": sample}).json()
-                feedback = report["indicators"]
-                self.assertEqual(feedback["green_on"], accepted)
-                self.assertEqual(feedback["red_on"], not accepted)
-                self.assertFalse(feedback["buzzer_enabled"])
-                self.assertFalse(feedback["tone_playing"])
-                self.assertEqual(feedback["success_tones_started"], 0)
-                self.assertEqual(
-                    feedback["pins_bcm"], {"green_led": 24, "red_led": 25, "buzzer": 23}
-                )
-            self.assertEqual(client.get("/health").status_code, 200)
 
     def test_feedback_expires_while_the_last_scan_result_remains_available(
         self,
@@ -417,7 +394,6 @@ class DemoApiTests(unittest.TestCase):
             settings = Settings(
                 _env_file=None,
                 mock_camera=True,
-                indicator_mode="mock",
                 mock_image_dir=root,
             )
             with TestClient(create_app(settings)) as client:
@@ -440,7 +416,6 @@ class DemoApiTests(unittest.TestCase):
             settings = Settings(
                 _env_file=None,
                 mock_camera=True,
-                indicator_mode="mock",
                 mock_image_dir=root,
             )
             original = (root / "demo-perfect.jpg").read_bytes()

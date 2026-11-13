@@ -264,6 +264,14 @@ class DisplayManager:
         img = display_renderer.render_gate(gate_state=gate_state, message=message)
         self._submit(f"gate_{gate_state.lower()}", img)
 
+    def show_test_pattern(self) -> None:
+        """Display hardware diagnostic test pattern and schedule return to standby."""
+        img = display_renderer.render_test_pattern(
+            speed_hz=self.settings.display_spi_speed_hz
+        )
+        self._submit("test_pattern", img)
+        self._schedule_hold_timeout()
+
     def snapshot(self) -> dict[str, Any]:
         """Telemetry snapshot for /health and diagnostics."""
         with self._lock:

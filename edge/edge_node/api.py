@@ -5,17 +5,18 @@ import json
 import platform
 import shutil
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from edge_node.camera import (
     Camera,
@@ -41,6 +42,7 @@ from edge_node.layout import (
     load_template,
     resolve_key,
 )
+from edge_node.lighting import LightingController
 from edge_node.local_store import LocalStore, StorageError, UnknownExamError
 from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
@@ -87,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.indicators = Indicators(settings)
+        app.state.lighting = LightingController(settings)
         app.state.display = DisplayManager(settings)
         scanner.display = app.state.display
         app.state.display.show_standby(
@@ -100,14 +103,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scanner.close()
             if isinstance(camera, UsbCamera):
                 camera.close()
+            app.state.lighting.close()
             app.state.indicators.close()
             app.state.display.close()
 
     app = FastAPI(title="Cap AI Scanner Edge", version="0.9.0", lifespan=lifespan)
     # No pin access while constructing the app; outputs open during ASGI startup.
-    app.state.indicators = Indicators(
-        settings.model_copy(update={"indicator_mode": "disabled"})
-    )
+    app.state.indicators = Indicators(settings, enabled=False)
+    app.state.lighting = LightingController(settings, enabled=False)
     app.state.display = DisplayManager(
         settings.model_copy(update={"display_mode": "disabled"})
     )
@@ -195,11 +198,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif provider is None:
             available = False
         indicators = app.state.indicators.snapshot()
+        lighting = app.state.lighting.snapshot()
         storage = app.state.store.status()
         online = (
             error is None
             and storage["available"]
-            and (settings.indicator_mode != "gpio" or indicators["available"])
+            and (indicators["mode"] != "gpio" or indicators["available"])
+            and (lighting["mode"] != "gpio" or lighting["available"])
         )
         return JSONResponse(
             {
@@ -218,6 +223,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "detail": error,
                 "last_capture": app.state.last_capture,
                 "indicators": indicators,
+                "lighting": lighting,
                 "display": app.state.display.snapshot(),
                 "runtime": app.state.runtime.snapshot(),
                 "storage": storage,
@@ -271,9 +277,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not preview:
                 app.state.indicators.show("checking", capture_id)
                 app.state.display.show_capturing()
-            image = captured_image or get_camera().capture(
-                preview=preview, sample=sample
+            light_ctx = (
+                app.state.lighting.illuminate()
+                if not preview and captured_image is None
+                else nullcontext(False)
             )
+            with light_ctx:
+                image = captured_image or get_camera().capture(
+                    preview=preview, sample=sample
+                )
             rotation = (
                 (
                     captured_rotation
@@ -739,6 +751,102 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             captured_rotation=job["metadata"].get("preview_rotation", 0),
         )
         return json.loads(response.body)
+
+    class PeripheralTestRequest(BaseModel):
+        target: Literal["indicators", "display", "lighting", "all"] = "all"
+        state: str | None = None
+
+    @app.get("/peripherals/status")
+    def peripherals_status() -> JSONResponse:
+        return JSONResponse(
+            {
+                "indicators": app.state.indicators.snapshot(),
+                "lighting": app.state.lighting.snapshot(),
+                "display": app.state.display.snapshot(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/peripherals/test")
+    def peripherals_test(request: PeripheralTestRequest) -> JSONResponse:
+        target = request.target
+        state = (request.state or "").strip().lower()
+        test_id = f"peripheral-test-{uuid4().hex[:8]}"
+
+        if target in ("indicators", "all"):
+            ind_state = state or "accepted"
+            if ind_state not in ("idle", "checking", "accepted", "rejected", "error"):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported indicator state: {ind_state}",
+                )
+            app.state.indicators.show(ind_state, test_id)
+
+        if target in ("lighting", "all"):
+            light_state = state or "pulse"
+            if light_state == "on":
+                app.state.lighting.turn_on()
+            elif light_state == "off":
+                app.state.lighting.turn_off()
+            elif light_state == "pulse":
+                app.state.lighting.pulse(0.5)
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported lighting state: {light_state}",
+                )
+
+        if target in ("display", "all"):
+            disp_state = state or ("pattern" if target == "display" else "accepted")
+            if disp_state == "standby":
+                app.state.display.show_standby(
+                    ip=settings.host if settings.host != "0.0.0.0" else "127.0.0.1",
+                    port=settings.port,
+                )
+            elif disp_state == "capturing":
+                app.state.display.show_capturing("PERIPHERAL TEST")
+            elif disp_state == "quality":
+                app.state.display.show_quality(
+                    sharpness=245.0,
+                    min_sharpness=settings.quality_min_sharpness,
+                    aruco_count=4,
+                    cov=0.04,
+                    max_cov=settings.quality_max_illumination_cv,
+                    passed=True,
+                )
+            elif disp_state == "accepted":
+                app.state.display.show_accepted(
+                    student_name="PERIPHERAL TEST",
+                    student_id="DASHBOARD",
+                    score=10.0,
+                    max_score=10.0,
+                    breakdown="BUZZER + LED + LCD OK",
+                )
+            elif disp_state == "rejected":
+                app.state.display.show_rejected(
+                    reason="TEST REJECTED",
+                    detail="CHECK AUDIO & RED LED",
+                    advice="DASHBOARD TEST",
+                )
+            elif disp_state == "pattern":
+                app.state.display.show_test_pattern()
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported display state: {disp_state}",
+                )
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "target": target,
+                "state": state or None,
+                "indicators": app.state.indicators.snapshot(),
+                "lighting": app.state.lighting.snapshot(),
+                "display": app.state.display.snapshot(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     scanner = install_scanner(app, settings, get_camera, analyze_queued)
     app.state.scanner = scanner

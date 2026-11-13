@@ -7,17 +7,19 @@ from pydantic import ValidationError
 
 from edge_node.config import Settings
 from edge_node.indicators import Indicators
+from edge_node.lighting import LightingController
 
 
 def reset_gpio(settings: Settings) -> None:
     """Drive low, then retain pull-down bias after releasing native GPIO lines."""
     import lgpio
 
-    pins = []
-    if settings.indicator_mode == "gpio":
-        pins.extend([settings.green_led_pin, settings.red_led_pin])
-        if settings.buzzer_enabled:
-            pins.append(settings.buzzer_pin)
+    pins = [
+        settings.green_led_pin,
+        settings.red_led_pin,
+        settings.buzzer_pin,
+        settings.lighting_pin,
+    ]
     if settings.display_enabled and settings.display_mode == "hardware":
         pins.extend(
             [
@@ -46,31 +48,29 @@ def main() -> int:
     except ValidationError as exc:
         logger.error("Cannot reset outputs with invalid configuration: {}", exc)
         return 1
-    if settings.indicator_mode == "gpio" or (
-        settings.display_enabled and settings.display_mode == "hardware"
-    ):
-        try:
-            reset_gpio(settings)
-        except Exception as exc:
-            logger.error("Could not reset native GPIO: {}", exc)
-            return 1
-        logger.info("Configured outputs reset low with pull-down bias")
-        if settings.indicator_mode == "gpio":
-            return 0
-    outputs = Indicators(settings)
     try:
-        ready = settings.indicator_mode == "disabled" or outputs.snapshot()["available"]
+        reset_gpio(settings)
+        logger.info("Configured outputs reset low with pull-down bias")
+        return 0
+    except Exception as exc:
+        logger.debug("Native GPIO reset skipped or unavailable: {}", exc)
+
+    outputs = Indicators(settings)
+    lighting = LightingController(settings)
+    try:
+        ready = outputs.snapshot()["available"] and lighting.snapshot()["available"]
         if not ready:
             logger.error(
-                "Configured outputs could not be reset: {}", outputs.snapshot()
+                "Configured outputs could not be reset: indicators={} lighting={}",
+                outputs.snapshot(),
+                lighting.snapshot(),
             )
             return 1
         # Constructors initialize low/silent. Never trigger a feedback pattern.
-        logger.info(
-            "Reset configured outputs; buzzer enabled={}", settings.buzzer_enabled
-        )
+        logger.info("Reset configured outputs (LEDs, buzzer, lighting)")
         return 0
     finally:
+        lighting.close()
         outputs.close()
 
 

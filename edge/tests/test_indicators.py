@@ -48,9 +48,7 @@ class IndicatorTests(unittest.TestCase):
             return result
 
         self.enterContext(patch("edge_node.indicators.Timer", side_effect=timer))
-        self.indicators = Indicators(
-            Settings(_env_file=None, indicator_mode="mock"), pin_factory=self.factory
-        )
+        self.indicators = Indicators(Settings(_env_file=None), pin_factory=self.factory)
         self.addCleanup(self.indicators.close)
         self.green, self.red, self.buzzer = (
             self.factory.pin(pin) for pin in (24, 25, 23)
@@ -167,20 +165,19 @@ class IndicatorTests(unittest.TestCase):
         self.assertFalse(self.indicators.snapshot()["available"])
         self.assert_outputs(False, False, False)
 
-    def test_disabled_mode_never_imports_gpio_drivers(self) -> None:
+    def test_disabled_flag_never_imports_gpio_drivers(self) -> None:
         def guarded_import(name: str, *args, **kwargs):
             if name == "lgpio" or name.startswith("gpiozero"):
                 raise AssertionError("Disabled mode must not import GPIO drivers")
             return original_import(name, *args, **kwargs)
 
         with patch("builtins.__import__", side_effect=guarded_import):
-            disabled = Indicators(Settings(_env_file=None, indicator_mode="disabled"))
+            disabled = Indicators(Settings(_env_file=None), enabled=False)
             disabled.show("accepted", "scan")
             disabled.close()
 
     def test_invalid_modes_and_duplicate_or_reserved_pins_are_rejected(self) -> None:
         for values in (
-            {"indicator_mode": "auto"},
             {"buzzer_type": "auto"},
             {"green_led_pin": 25},
             {"buzzer_pin": 1},
@@ -189,44 +186,10 @@ class IndicatorTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ValidationError):
                 Settings(_env_file=None, **values)
 
-    def test_led_only_patterns_end_without_constructing_or_claiming_a_buzzer(
-        self,
-    ) -> None:
-        factory = MockFactory(pin_class=MockPWMPin)
-        settings = Settings(
-            _env_file=None,
-            indicator_mode="mock",
-            green_led_pin=24,
-            red_led_pin=25,
-            buzzer_pin=23,
-            buzzer_enabled=False,
-        )
-        with (
-            patch("gpiozero.Buzzer") as active,
-            patch("gpiozero.TonalBuzzer") as passive,
-        ):
-            outputs = Indicators(settings, pin_factory=factory)
-            self.addCleanup(outputs.close)
-            for state in ("accepted", "rejected"):
-                outputs.show(state, state)
-                self.assertTrue(outputs.snapshot()["feedback_active"])
-                self.assertFalse(outputs.snapshot()["tone_playing"])
-                self.assertEqual(self.timers[-1].interval, 0.25)
-                self.timers[-1].fire()
-                self.assertFalse(factory.pin(24).state)
-                self.assertFalse(factory.pin(25).state)
-                self.assertFalse(outputs.snapshot()["feedback_active"])
-            self.assertEqual({pin.number for pin in factory.pins.values()}, {24, 25})
-            self.assertEqual(outputs.snapshot()["success_tones_started"], 0)
-            self.assertEqual(outputs.snapshot()["failure_tones_started"], 0)
-            outputs.close()
-            active.assert_not_called()
-            passive.assert_not_called()
-
     def test_passive_option_uses_pwm_and_also_turns_off_with_the_led(self) -> None:
         factory = MockFactory(pin_class=MockPWMPin)
         outputs = Indicators(
-            Settings(_env_file=None, indicator_mode="mock", buzzer_type="passive"),
+            Settings(_env_file=None, buzzer_type="passive"),
             pin_factory=factory,
         )
         self.addCleanup(outputs.close)

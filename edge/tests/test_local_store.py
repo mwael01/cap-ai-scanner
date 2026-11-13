@@ -255,8 +255,6 @@ class PersistenceApiTests(unittest.TestCase):
         self.settings = Settings(
             _env_file=None,
             mock_camera=True,
-            indicator_mode="mock",
-            buzzer_enabled=False,
             local_db_path=self.root / "scanner_local.db",
             local_min_free_mb=0,
         )

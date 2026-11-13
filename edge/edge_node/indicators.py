@@ -25,10 +25,12 @@ class Indicators:
     """
 
     def __init__(
-        self, settings: Settings, *, pin_factory: Factory | None = None
+        self,
+        settings: Settings,
+        *,
+        pin_factory: Factory | None = None,
+        enabled: bool = True,
     ) -> None:
-        self.mode = settings.indicator_mode
-        self._buzzer_enabled = settings.buzzer_enabled
         self._buzzer_type = settings.buzzer_type
         self._pins = {
             "green_led": settings.green_led_pin,
@@ -40,7 +42,7 @@ class Indicators:
         self._generation = 0
         self._closed = False
         self._available = False
-        self._state = "disabled" if self.mode == "disabled" else "idle"
+        self._state = "idle" if enabled else "disabled"
         self._capture_id: str | None = None
         self._detail: str | None = None
         self._tone: str | None = None
@@ -49,39 +51,46 @@ class Indicators:
         self._success_tones_started = 0
         self._failure_tones_started = 0
         self._resources: list[Device | Factory] = []
-        if self.mode == "disabled":
+        self.mode = "disabled" if not enabled else "mock"
+        if not enabled:
             return
         try:
             from gpiozero import LED, Buzzer, TonalBuzzer
 
-            if pin_factory is None:
-                if self.mode == "mock":
-                    from gpiozero.pins.mock import MockFactory, MockPWMPin
-
-                    pin_factory = MockFactory(pin_class=MockPWMPin)
-                else:
+            if pin_factory is not None:
+                self.mode = (
+                    "mock"
+                    if pin_factory.__class__.__name__.startswith("Mock")
+                    else "gpio"
+                )
+            else:
+                try:
                     from gpiozero.pins.lgpio import LGPIOFactory
 
                     pin_factory = LGPIOFactory(chip=settings.indicator_gpio_chip)
+                    self.mode = "gpio"
+                except Exception:
+                    from gpiozero.pins.mock import MockFactory, MockPWMPin
+
+                    pin_factory = MockFactory(pin_class=MockPWMPin)
+                    self.mode = "mock"
             self._resources.append(pin_factory)
             self._green = LED(settings.green_led_pin, pin_factory=pin_factory)
             self._resources.append(self._green)
             self._red = LED(settings.red_led_pin, pin_factory=pin_factory)
             self._resources.append(self._red)
-            if self._buzzer_enabled:
-                device = Buzzer if self._buzzer_type == "active" else TonalBuzzer
-                self._buzzer = device(settings.buzzer_pin, pin_factory=pin_factory)
-                self._resources.append(self._buzzer)
+            device = Buzzer if self._buzzer_type == "active" else TonalBuzzer
+            self._buzzer = device(settings.buzzer_pin, pin_factory=pin_factory)
+            self._resources.append(self._buzzer)
             self._available = True
         except Exception as exc:
             self._fail(exc)
 
     def _stop_buzzer(self) -> None:
-        if self._buzzer_enabled:
-            if self._buzzer_type == "active":
-                self._buzzer.off()
-            else:
-                self._buzzer.stop()
+        if self._buzzer_type == "active":
+            self._buzzer.off()
+        else:
+            self._buzzer.stop()
         self._tone = None
 
     def _all_off(self) -> None:
@@ -153,13 +162,12 @@ class Indicators:
                 if on:
                     led = self._green if self._state == "accepted" else self._red
                     led.on()
-                    if self._buzzer_enabled:
-                        if self._buzzer_type == "active":
-                            self._buzzer.on()
-                            self._tone = "beep"
-                        else:
-                            self._tone = "C5" if self._state == "accepted" else "G4"
-                            self._buzzer.play(self._tone)
+                    if self._buzzer_type == "active":
+                        self._buzzer.on()
+                        self._tone = "beep"
+                    else:
+                        self._tone = "C5" if self._state == "accepted" else "G4"
+                        self._buzzer.play(self._tone)
                 self._timer = Timer(duration, self._advance, (generation, index + 1))
                 self._timer.daemon = True
                 self._timer.start()
@@ -176,7 +184,7 @@ class Indicators:
                 self._capture_id = capture_id
                 if state in ("accepted", "rejected", "error"):
                     self._advance(self._generation, 0)
-                    if self._available and self._buzzer_enabled:
+                    if self._available:
                         if state == "accepted":
                             self._success_tones_started += 1
                         else:
@@ -198,7 +206,6 @@ class Indicators:
                 and self._pulse_on
                 and self._state in ("rejected", "error"),
                 "tone_playing": self._tone is not None,
-                "buzzer_enabled": self._buzzer_enabled,
                 "buzzer_type": self._buzzer_type,
                 "success_tones_started": self._success_tones_started,
                 "failure_tones_started": self._failure_tones_started,
