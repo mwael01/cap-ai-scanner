@@ -15,7 +15,22 @@ if TYPE_CHECKING:
 
 FeedbackState = Literal["idle", "checking", "accepted", "rejected", "error"]
 # LED and buzzer share the same phase clock. Both go off when the pattern ends.
-FEEDBACK_PATTERN = ((True, 0.25),)  # Equal on-time for accepted/rejected/error.
+FEEDBACK_PATTERNS: dict[FeedbackState, tuple[tuple[bool, float], ...]] = {
+    "accepted": ((True, 0.25),),
+    "rejected": ((True, 0.12), (False, 0.08), (True, 0.12)),
+    "error": (
+        (True, 0.08),
+        (False, 0.06),
+        (True, 0.08),
+        (False, 0.06),
+        (True, 0.08),
+    ),
+}
+PASSIVE_TONES: dict[FeedbackState, str] = {
+    "accepted": "C5",
+    "rejected": "G4",
+    "error": "E4",
+}
 
 
 class Indicators:
@@ -150,7 +165,7 @@ class Indicators:
             if self._closed or not self._available or generation != self._generation:
                 return
             try:
-                pattern = FEEDBACK_PATTERN
+                pattern = FEEDBACK_PATTERNS[self._state]
                 self._all_off()
                 if index == len(pattern):
                     self._feedback_active = False
@@ -166,7 +181,7 @@ class Indicators:
                         self._buzzer.on()
                         self._tone = "beep"
                     else:
-                        self._tone = "C5" if self._state == "accepted" else "G4"
+                        self._tone = PASSIVE_TONES[self._state]
                         self._buzzer.play(self._tone)
                 self._timer = Timer(duration, self._advance, (generation, index + 1))
                 self._timer.daemon = True

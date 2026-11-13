@@ -85,20 +85,23 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(status["success_tones_started"], 1)
         self.assertEqual(status["failure_tones_started"], 0)
 
-    def test_failure_flashes_red_for_the_same_duration_as_success(self) -> None:
-        self.indicators.show("accepted", "scan-1")
-        success_duration = self.timers[-1].interval
-        self.timers[-1].fire()
+    def test_rejected_uses_distinct_double_beep_pattern(self) -> None:
         self.indicators.show("rejected", "scan-2")
         self.assert_outputs(False, True, True)
-        self.assertEqual(self.timers[-1].interval, success_duration)
-        self.assertEqual(success_duration, 0.25)
+        self.assertEqual(self.timers[-1].interval, 0.12)
+        self.timers[-1].fire()
+        self.assert_outputs(False, False, False)
+        self.assertTrue(self.indicators.snapshot()["feedback_active"])
+        self.assertEqual(self.timers[-1].interval, 0.08)
+        self.timers[-1].fire()
+        self.assert_outputs(False, True, True)
+        self.assertEqual(self.timers[-1].interval, 0.12)
         self.timers[-1].fire()
         self.assert_outputs(False, False, False)
         status = self.indicators.snapshot()
         self.assertFalse(status["feedback_active"])
         self.assertEqual(status["state"], "rejected")
-        self.assertEqual(status["success_tones_started"], 1)
+        self.assertEqual(status["success_tones_started"], 0)
         self.assertEqual(status["failure_tones_started"], 1)
 
     def test_new_result_cancels_the_previous_pattern_and_ignores_old_callbacks(
@@ -122,7 +125,7 @@ class IndicatorTests(unittest.TestCase):
         self.assert_outputs(True, False, True)
         self.assertEqual(self.indicators.snapshot()["capture_id"], "second")
 
-    def test_checking_clears_feedback_and_capture_error_uses_failure_pattern(
+    def test_checking_clears_feedback_and_capture_error_uses_triple_beep_pattern(
         self,
     ) -> None:
         self.indicators.show("accepted", "old")
@@ -132,10 +135,18 @@ class IndicatorTests(unittest.TestCase):
         old_timer.fire()
         self.assert_outputs(False, False, False)
         self.indicators.show("error", "new")
-        self.assert_outputs(False, True, True)
-        self.assertEqual(self.timers[-1].interval, 0.25)
-        self.timers[-1].fire()
+        for expected_on, expected_interval in (
+            (True, 0.08),
+            (False, 0.06),
+            (True, 0.08),
+            (False, 0.06),
+            (True, 0.08),
+        ):
+            self.assert_outputs(False, expected_on, expected_on)
+            self.assertEqual(self.timers[-1].interval, expected_interval)
+            self.timers[-1].fire()
         self.assert_outputs(False, False, False)
+        self.assertFalse(self.indicators.snapshot()["feedback_active"])
 
     def test_shutdown_turns_outputs_off_and_stale_timer_is_harmless(self) -> None:
         self.indicators.show("accepted", "scan")
@@ -201,6 +212,8 @@ class IndicatorTests(unittest.TestCase):
         self.assertFalse(factory.pin(23).state)
         outputs.show("rejected", "bad")
         self.assertAlmostEqual(factory.pin(23).frequency, 392.0, places=1)
+        outputs.show("error", "fault")
+        self.assertAlmostEqual(factory.pin(23).frequency, 329.63, places=1)
 
 
 if __name__ == "__main__":
