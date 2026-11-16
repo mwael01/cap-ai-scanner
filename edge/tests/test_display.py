@@ -1,7 +1,8 @@
 """Unit tests for the ST7789 240x240 SPI display subsystem."""
 
-import time
+import threading
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 from pydantic import ValidationError
@@ -60,16 +61,15 @@ class ST7789DisplayTests(unittest.TestCase):
 
         self.assertEqual(manager.current_screen, "standby")
         manager.show_capturing()
-        # Give worker thread a moment to process queue item
-        time.sleep(0.05)
+        manager._queue.join()
         self.assertEqual(manager.current_screen, "capturing")
 
         manager.show_quality(145.0, 120.0, 4, 0.04, 0.10, True)
-        time.sleep(0.05)
+        manager._queue.join()
         self.assertEqual(manager.current_screen, "quality")
 
         manager.show_rejected("Blurry", "Focus 80.0")
-        time.sleep(0.05)
+        manager._queue.join()
         self.assertEqual(manager.current_screen, "rejected")
 
         snap = manager.snapshot()
@@ -83,13 +83,66 @@ class ST7789DisplayTests(unittest.TestCase):
         manager = DisplayManager(settings)
         self.addCleanup(manager.close)
 
-        manager.show_accepted("Alice", "1001", 10.0, 10.0, "100%", 200.0)
-        manager._queue.join()
-        self.assertEqual(manager.current_screen, "accepted")
-
-        # After hold_s (0.25s), should return to standby
-        time.sleep(0.30)
+        with patch("edge_node.display.threading.Timer") as timer:
+            manager.show_accepted("Alice", "1001", 10.0, 10.0, "100%", 200.0)
+            manager._queue.join()
+            self.assertEqual(manager.current_screen, "accepted")
+            timer.return_value.start.assert_called_once()
+            delay, callback = timer.call_args.args
+            self.assertEqual(delay, 0.25)
+            callback()
+            manager._queue.join()
         self.assertEqual(manager.current_screen, "standby")
+
+    def test_busy_display_skips_stale_frames_and_shows_latest_state(self) -> None:
+        manager = DisplayManager(Settings(_env_file=None, display_mode="mock"))
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(manager.close)
+        self.addCleanup(release.set)
+        rendered = []
+
+        def transfer(image):
+            rendered.append(image.getpixel((0, 0)))
+            if len(rendered) == 1:
+                entered.set()
+                if not release.wait(2):
+                    raise TimeoutError("Test did not release active transfer")
+
+        with patch.object(manager._driver, "display_image", side_effect=transfer):
+            manager._submit("first", Image.new("RGB", (240, 240), "red"))
+            self.assertTrue(entered.wait(1))
+            manager._submit("stale", Image.new("RGB", (240, 240), "green"))
+            manager._submit("latest", Image.new("RGB", (240, 240), "blue"))
+            self.assertEqual(manager.snapshot()["pending_frames"], 1)
+            release.set()
+            manager._queue.join()
+        self.assertEqual(rendered, [(255, 0, 0), (0, 0, 255)])
+        self.assertEqual(manager.snapshot()["dropped_frames"], 1)
+        self.assertEqual(manager.current_screen, "latest")
+
+    def test_spatial_patterns_leave_opposite_half_black(self) -> None:
+        black_halves = {
+            "left": (120, 0, 240, 240),
+            "right": (0, 0, 120, 240),
+            "top": (0, 120, 240, 240),
+            "bottom": (0, 0, 240, 120),
+        }
+        for region, black_box in black_halves.items():
+            with self.subTest(region=region):
+                image = display_renderer.render_spatial_pattern(region)
+                self.assertIsNone(image.crop(black_box).getbbox())
+                self.assertIsNotNone(image.getbbox())
+        with self.assertRaises(ValueError):
+            display_renderer.render_spatial_pattern("unknown")
+
+    def test_frame_wire_time_explains_diagnostic_clock_delay(self) -> None:
+        manager = DisplayManager(
+            Settings(
+                _env_file=None, display_mode="mock", display_spi_speed_hz=1_000_000
+            )
+        )
+        self.addCleanup(manager.close)
+        self.assertEqual(manager.snapshot()["frame_wire_ms"], 921.6)
 
     def test_display_pin_collision_validation(self) -> None:
         # Putting display DC on same pin as buzzer must raise ValidationError.

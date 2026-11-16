@@ -194,6 +194,16 @@ class PeripheralEndpointsTests(unittest.TestCase):
                 ]
             self.assertEqual(screen, "test_pattern")
 
+            spatial_res = client.post(
+                "/peripherals/test",
+                json={"target": "display", "state": "left"},
+            )
+            self.assertEqual(spatial_res.status_code, 200)
+            app.state.display._queue.join()
+            self.assertEqual(app.state.display.current_screen, "test_left")
+            image = app.state.display._driver.last_image
+            self.assertIsNone(image.crop((120, 0, 240, 240)).getbbox())
+
             # Test lighting on/off
             on_res = client.post(
                 "/peripherals/test", json={"target": "lighting", "state": "on"}

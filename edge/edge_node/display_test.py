@@ -11,7 +11,7 @@ from typing import Literal
 from loguru import logger
 from PIL import Image
 
-from edge_node import display_renderer
+from edge_node import display_landscape, display_renderer
 from edge_node.config import Settings
 from edge_node.st7789 import BaseST7789, MockST7789Driver, ST7789Driver
 
@@ -32,6 +32,7 @@ def main() -> int:
             "all",
             "pattern",
             "colors",
+            "spatial",
             "standby",
             "capturing",
             "quality",
@@ -96,6 +97,10 @@ def main() -> int:
     rot: Literal[0, 90, 180, 270] = (
         args.rotation if args.rotation is not None else settings.display_rotation
     )
+    compact = settings.display_layout == "right-landscape"
+    if compact and rot != 0:
+        parser.error("right-landscape requires hardware rotation 0")
+    renderer = display_landscape if compact else display_renderer
 
     driver: BaseST7789
     is_hw = args.mode == "hardware" or (
@@ -148,6 +153,9 @@ def main() -> int:
         )
 
     screens = []
+    if args.screen == "spatial":
+        for region in ("left", "right", "top", "bottom", "geometry"):
+            screens.append((region.upper(), renderer.render_spatial_pattern(region)))
     if args.screen in ("all", "colors"):
         for name, color in [
             ("RED", (255, 0, 0)),
@@ -155,42 +163,42 @@ def main() -> int:
             ("BLUE", (0, 0, 255)),
             ("WHITE", (255, 255, 255)),
         ]:
-            screens.append((name, Image.new("RGB", (240, 240), color)))
+            screens.append(
+                (name, Image.new("RGB", (240, 120) if compact else (240, 240), color))
+            )
     if args.screen in ("all", "pattern", "colors"):
         screens.append(
             (
                 "Test Pattern & Color Bars",
-                display_renderer.render_test_pattern(speed_hz),
+                renderer.render_test_pattern(speed_hz),
             )
         )
     if args.screen in ("all", "standby"):
         screens.append(
             (
                 "Standby / Alignment Screen",
-                display_renderer.render_standby(
-                    "192.168.0.144", 8001, "AUTO-CAPTURE", True
-                ),
+                renderer.render_standby("192.168.0.144", 8001, "AUTO-CAPTURE", True),
             )
         )
     if args.screen in ("all", "capturing"):
         screens.append(
             (
                 "Capturing Screen",
-                display_renderer.render_capturing("LED STRIP ACTIVE"),
+                renderer.render_capturing("LED STRIP ACTIVE"),
             )
         )
     if args.screen in ("all", "quality"):
         screens.append(
             (
                 "Quality Telemetry Screen",
-                display_renderer.render_quality(148.5, 120.0, 4, 0.058, 0.10, True),
+                renderer.render_quality(148.5, 120.0, 4, 0.058, 0.10, True),
             )
         )
     if args.screen in ("all", "accepted"):
         screens.append(
             (
                 "Scan Accepted Screen",
-                display_renderer.render_accepted(
+                renderer.render_accepted(
                     "Ahmed Ali", "1042", 9.0, 10.0, "MCQ: 5/5 | T/F: 4/5", 385.0
                 ),
             )
@@ -199,7 +207,7 @@ def main() -> int:
         screens.append(
             (
                 "Scan Rejected Screen",
-                display_renderer.render_rejected(
+                renderer.render_rejected(
                     "Blurry focus (72.4 < 120)",
                     "Missing ArUco marker [2]",
                     "HOLD SHEET FLAT & STEADY",
@@ -210,7 +218,7 @@ def main() -> int:
         screens.append(
             (
                 "Paper Gate Screen",
-                display_renderer.render_gate("HOLD_STILL", "HOLD SHEET STILL"),
+                renderer.render_gate("HOLD_STILL", "HOLD SHEET STILL"),
             )
         )
 
@@ -218,7 +226,11 @@ def main() -> int:
         for name, img in screens * args.cycles:
             logger.info("Displaying: {}", name)
             t0 = time.perf_counter()
-            driver.display_image(img)
+            driver.display_image(
+                display_landscape.to_panel(img, settings.display_content_rotation)
+                if compact
+                else img
+            )
             t_ms = (time.perf_counter() - t0) * 1000
             logger.info("Rendered in {:.2f} ms", t_ms)
             time.sleep(args.delay)

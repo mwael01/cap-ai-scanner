@@ -449,6 +449,43 @@ def render_gate(gate_state: str, message: str) -> Image.Image:
     return img
 
 
+def render_spatial_pattern(region: str) -> Image.Image:
+    """Draw one labeled half with the other half strictly black, or a grid."""
+    img = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    font = _load_font(12, bold=True)
+    regions = {
+        "left": ((0, 0, 119, 239), (180, 0, 0), "LEFT x=0..119", (60, 120)),
+        "right": ((120, 0, 239, 239), (0, 0, 180), "RIGHT x=120..239", (180, 120)),
+        "top": ((0, 0, 239, 119), (0, 140, 0), "TOP y=0..119", (120, 60)),
+        "bottom": (
+            (0, 120, 239, 239),
+            (140, 0, 140),
+            "BOTTOM y=120..239",
+            (120, 180),
+        ),
+    }
+    if region in regions:
+        box, color, label, center = regions[region]
+        draw.rectangle(box, fill=color)
+        draw.text(center, label, fill=TEXT_WHITE, font=font, anchor="mm")
+    elif region == "geometry":
+        for x in range(0, WIDTH, 30):
+            for y in range(0, HEIGHT, 30):
+                draw.rectangle(
+                    (x, y, x + 29, y + 29),
+                    outline=(100, 100, 100),
+                )
+                draw.text((x + 2, y + 3), str(x), fill=TEXT_WHITE, font=font)
+                draw.text((x + 2, y + 16), str(y), fill=COLOR_CYAN, font=font)
+        draw.line((119, 0, 119, 239), fill=COLOR_RED, width=2)
+        draw.line((0, 119, 239, 119), fill=COLOR_GREEN, width=2)
+        draw.rectangle((0, 0, 239, 239), outline=TEXT_WHITE)
+    else:
+        raise ValueError("Unknown spatial test region")
+    return img
+
+
 def render_test_pattern(speed_hz: int = 8_000_000) -> Image.Image:
     """Diagnostic test pattern with color bars, geometry, and resolution labels."""
     img = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))

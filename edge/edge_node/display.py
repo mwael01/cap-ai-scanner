@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 from PIL import Image
 
-from edge_node import display_renderer
+from edge_node import display_landscape, display_renderer
 from edge_node.config import Settings
 from edge_node.st7789 import BaseST7789, MockST7789Driver, ST7789Driver
 
@@ -31,14 +31,21 @@ class DisplayManager:
         pin_factory: Factory | None = None,
     ) -> None:
         self.settings = settings
+        self._renderer = (
+            display_landscape
+            if settings.display_layout == "right-landscape"
+            else display_renderer
+        )
         self.mode = settings.display_mode
         self.enabled = settings.display_enabled and self.mode != "disabled"
         self.hold_s = settings.display_hold_s
         self.current_screen = "disabled" if not self.enabled else "idle"
 
         self._lock = threading.RLock()
+        # Keep only the newest pending state. An eight-frame FIFO at the 1 MHz
+        # diagnostic clock can make the screen several seconds behind reality.
         self._queue: queue.Queue[tuple[str, Image.Image] | None] = queue.Queue(
-            maxsize=8
+            maxsize=1
         )
         self._hold_timer: threading.Timer | None = None
         self._closed = False
@@ -46,6 +53,7 @@ class DisplayManager:
         self._last_render_ms = 0.0
         self._last_error: str | None = None
         self._render_errors = 0
+        self._dropped_frames = 0
         self._status = "starting" if self.enabled else "disabled"
         self._init_status = "pending" if self.enabled else "disabled"
         self._cached_ip = "0.0.0.0"
@@ -132,9 +140,14 @@ class DisplayManager:
             self._close_driver()
 
     def _submit(self, screen_name: str, img: Image.Image) -> None:
-        """Enqueue new frame, dropping stale pending frames if queue is saturated."""
+        """Replace the pending frame without blocking an in-flight SPI write."""
         if not self.enabled or self._closed or self._driver is None:
             return
+
+        if self.settings.display_layout == "right-landscape":
+            img = display_landscape.to_panel(
+                img, self.settings.display_content_rotation
+            )
 
         with self._lock:
             # If queue is full, drop oldest frame to preserve latest UI state
@@ -142,6 +155,7 @@ class DisplayManager:
                 try:
                     self._queue.get_nowait()
                     self._queue.task_done()
+                    self._dropped_frames += 1
                 except (queue.Empty, ValueError):
                     pass
 
@@ -187,7 +201,7 @@ class DisplayManager:
         if mode_name is not None:
             self._cached_mode_name = mode_name
 
-        img = display_renderer.render_standby(
+        img = self._renderer.render_standby(
             ip=self._cached_ip,
             port=self._cached_port,
             mode_name=self._cached_mode_name,
@@ -198,7 +212,7 @@ class DisplayManager:
     def show_capturing(self, detail: str = "EXPOSURE ACTIVE") -> None:
         """Display camera capturing screen."""
         self._cancel_hold_timer()
-        img = display_renderer.render_capturing(detail=detail)
+        img = self._renderer.render_capturing(detail=detail)
         self._submit("capturing", img)
 
     def show_quality(
@@ -212,7 +226,7 @@ class DisplayManager:
     ) -> None:
         """Display image quality telemetry screen."""
         self._cancel_hold_timer()
-        img = display_renderer.render_quality(
+        img = self._renderer.render_quality(
             sharpness=sharpness,
             min_sharpness=min_sharpness,
             aruco_count=aruco_count,
@@ -232,7 +246,7 @@ class DisplayManager:
         timing_ms: float = 0.0,
     ) -> None:
         """Display scan accepted screen and schedule return to standby."""
-        img = display_renderer.render_accepted(
+        img = self._renderer.render_accepted(
             student_name=student_name,
             student_id=student_id,
             score=score,
@@ -250,7 +264,7 @@ class DisplayManager:
         advice: str = "HOLD SHEET FLAT & STILL",
     ) -> None:
         """Display scan rejected screen and schedule return to standby."""
-        img = display_renderer.render_rejected(
+        img = self._renderer.render_rejected(
             reason=reason,
             detail=detail,
             advice=advice,
@@ -261,15 +275,21 @@ class DisplayManager:
     def show_gate(self, gate_state: str, message: str) -> None:
         """Display paper gate state during automatic capture."""
         self._cancel_hold_timer()
-        img = display_renderer.render_gate(gate_state=gate_state, message=message)
+        img = self._renderer.render_gate(gate_state=gate_state, message=message)
         self._submit(f"gate_{gate_state.lower()}", img)
 
     def show_test_pattern(self) -> None:
         """Display hardware diagnostic test pattern and schedule return to standby."""
-        img = display_renderer.render_test_pattern(
+        img = self._renderer.render_test_pattern(
             speed_hz=self.settings.display_spi_speed_hz
         )
         self._submit("test_pattern", img)
+        self._schedule_hold_timeout()
+
+    def show_spatial_test(self, region: str) -> None:
+        """Isolate screen regions to distinguish panel aliasing from layout bugs."""
+        img = self._renderer.render_spatial_pattern(region)
+        self._submit(f"test_{region}", img)
         self._schedule_hold_timeout()
 
     def snapshot(self) -> dict[str, Any]:
@@ -296,6 +316,11 @@ class DisplayManager:
                 "status": "closed" if self._closed else self._status,
                 "last_error": self._last_error,
                 "render_errors": self._render_errors,
+                "pending_frames": self._queue.qsize(),
+                "dropped_frames": self._dropped_frames,
+                "frame_wire_ms": round(
+                    240 * 240 * 16 / self.settings.display_spi_speed_hz * 1000, 2
+                ),
                 "spi_device": (
                     f"/dev/spidev{self.settings.display_spi_bus}."
                     f"{self.settings.display_spi_device}"
@@ -305,6 +330,16 @@ class DisplayManager:
                 "spi_mode": self.settings.display_spi_mode,
                 "bgr": self.settings.display_bgr,
                 "rotation": self.settings.display_rotation,
+                "layout": self.settings.display_layout,
+                "content_rotation": self.settings.display_content_rotation
+                if self.settings.display_layout == "right-landscape"
+                else 0,
+                "logical_size": [240, 120]
+                if self.settings.display_layout == "right-landscape"
+                else [240, 240],
+                "active_region": [120, 0, 120, 240]
+                if self.settings.display_layout == "right-landscape"
+                else [0, 0, 240, 240],
                 "offset": [
                     self.settings.display_x_offset,
                     self.settings.display_y_offset,

@@ -251,6 +251,20 @@ class HardwareDisplayTests(unittest.TestCase):
             self.assertFalse(stopping.is_alive())
             closed.assert_called_once()
 
+    def test_spatial_cli_writes_all_five_regions_and_closes(self) -> None:
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["display_test", "--mode", "mock", "--screen", "spatial"],
+            ),
+            patch("edge_node.display_test.time.sleep"),
+            patch("edge_node.display_test.MockST7789Driver") as opened,
+        ):
+            self.assertEqual(display_test(), 0)
+            self.assertEqual(opened.return_value.display_image.call_count, 5)
+            opened.return_value.close.assert_called_once()
+
     def test_cli_refuses_active_service_and_closes_after_transfer_failure(self) -> None:
         with (
             patch.object(sys, "argv", ["display_test", "--mode", "hardware"]),

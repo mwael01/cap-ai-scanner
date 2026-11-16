@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     display_cs_pin: int = Field(default=8, ge=2, le=27)
     display_spi_speed_hz: int = Field(default=8_000_000, ge=1_000_000, le=60_000_000)
     display_rotation: Literal[0, 90, 180, 270] = 0
+    display_layout: Literal["full", "right-landscape"] = "full"
+    # Clockwise content rotation; keeps the working physical half fixed.
+    display_content_rotation: Literal[90, 270] = 90
     display_x_offset: int = Field(default=0, ge=-100, le=100)
     display_y_offset: int = Field(default=0, ge=-100, le=100)
     display_hold_s: float = Field(default=5.0, ge=0.05, le=30.0)
@@ -82,7 +85,11 @@ class Settings(BaseSettings):
     backend_url: str | None = None
 
     @field_validator(
-        "usb_preview_rotation", "display_rotation", "display_spi_mode", mode="before"
+        "usb_preview_rotation",
+        "display_rotation",
+        "display_content_rotation",
+        "display_spi_mode",
+        mode="before",
     )
     @classmethod
     def parse_preview_rotation(cls, value: int | str) -> int:
@@ -91,6 +98,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def distinct_indicator_pins(self) -> "Settings":
+        if self.display_layout == "right-landscape" and self.display_rotation != 0:
+            raise ValueError("Right-half layout requires DISPLAY_ROTATION=0.")
         if self.display_enabled and self.display_mode == "hardware":
             from edge_node.st7789 import validate_spi_selection
 

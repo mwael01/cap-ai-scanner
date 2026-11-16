@@ -898,6 +898,8 @@ def create_app(
                 )
             elif disp_state == "pattern":
                 app.state.display.show_test_pattern()
+            elif disp_state in ("left", "right", "top", "bottom", "geometry"):
+                app.state.display.show_spatial_test(disp_state)
             else:
                 raise HTTPException(
                     status_code=422,
