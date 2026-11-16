@@ -36,6 +36,7 @@ class Box(Schema):
 
 class Option(Schema):
     label: str = Field(min_length=1, max_length=8)
+    text: str = Field(default="", max_length=160)
     # Interior only: the printed ring/box must not count as a student's mark.
     sample: Box
     outline: Box
@@ -44,7 +45,8 @@ class Option(Schema):
 class Question(Schema):
     id: str = Field(pattern=r"^q[0-9]{1,3}$")
     kind: Literal["mcq", "true_false"]
-    prompt: str = Field(min_length=1, max_length=120)
+    prompt: str = Field(min_length=1, max_length=240)
+    page: int = Field(default=1, ge=1, le=25)
     bbox: Box
     points: float = Field(default=1, gt=0, le=100)
     options: list[Option] = Field(min_length=2, max_length=4)
@@ -74,9 +76,12 @@ class Template(Schema):
     height: Literal[2339]
     dictionary: Literal["DICT_4X4_50"]
     markers: dict[str, Box]
-    questions: list[Question] = Field(min_length=1, max_length=30)
+    questions: list[Question] = Field(min_length=1, max_length=100)
     crops: list[Crop] = Field(max_length=10)
     qr_zone: Box | None = None
+    packet: bool = False
+    page_count: int = Field(default=1, ge=1, le=25)
+    print_metadata: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def bounded_geometry(self) -> "Template":
@@ -85,6 +90,8 @@ class Template(Schema):
         ids = [q.id for q in self.questions] + [crop.id for crop in self.crops]
         if len(ids) != len(set(ids)):
             raise ValueError("Question and crop IDs must be unique")
+        if any(q.page > self.page_count for q in self.questions):
+            raise ValueError("Question page exceeds page count")
         boxes = list(self.markers.values()) + [q.bbox for q in self.questions]
         boxes += [c.bbox for c in self.crops]
         if self.qr_zone is not None:

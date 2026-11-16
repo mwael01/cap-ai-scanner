@@ -1,5 +1,8 @@
 # Milestone 7.5: Local Student Foundation
 
+The later [exam paper verification](23-exam-papers-verification.md) adds personalized
+multi-page PDFs and page collection without replacing this foundation's records.
+
 Implemented on 2026-10-29. The Pi runs SQLite schema v2 and the student APIs
 without internet, login, cloud services, or a runtime laptop. The complete
 requirements remain in [Students and Progress](16-students-and-progress.md).

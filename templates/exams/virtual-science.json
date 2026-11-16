@@ -1,0 +1,62 @@
+{
+  "title": "VIRTUAL TEST - Science objective exam",
+  "subject": "Science",
+  "class_name": "Grade 12 verification",
+  "date": "2026-11-16",
+  "questions_per_page": 4,
+  "instructions": "Fill one bubble completely. These are generated verification questions.",
+  "questions": [
+    {
+      "prompt": "Which process uses sunlight to make food?",
+      "choices": [
+        "Respiration",
+        "Photosynthesis",
+        "Fermentation",
+        "Digestion"
+      ],
+      "answer": "B",
+      "points": 2
+    },
+    {
+      "prompt": "What is the SI unit of force?",
+      "choices": [
+        "Watt",
+        "Joule",
+        "Newton",
+        "Volt"
+      ],
+      "answer": "C"
+    },
+    {
+      "prompt": "What is the chemical formula of water?",
+      "choices": [
+        "H2O",
+        "CO2",
+        "O2",
+        "NaCl"
+      ],
+      "answer": "A"
+    },
+    {
+      "prompt": "Which organ pumps blood?",
+      "choices": [
+        "Lung",
+        "Liver",
+        "Kidney",
+        "Heart"
+      ],
+      "answer": "D"
+    },
+    {
+      "prompt": "Plants can release oxygen.",
+      "kind": "true_false",
+      "answer": "T"
+    },
+    {
+      "prompt": "Mass is measured in seconds.",
+      "kind": "true_false",
+      "answer": "F",
+      "points": 2
+    }
+  ]
+}

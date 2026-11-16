@@ -269,6 +269,29 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Printable exam papers</CardTitle>
+          <CardDescription>
+            Prepare real questions, download personalized multi-page A4 PDFs, and grade bubble
+            answers on your scanner. Every page includes student and exam identification.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {endpoints.edgeUrl ? (
+            <a className="font-medium text-indigo-700 underline" href={`${endpoints.edgeUrl.replace(/\/+$/, '')}/exam-papers`} target="_blank" rel="noreferrer">
+              Open exam preparation &amp; PDF downloads
+            </a>
+          ) : (
+            <p className="text-sm text-slate-600">Set the Edge URL in dashboard settings to prepare exam papers.</p>
+          )}
+          <p className="mt-2 text-xs text-slate-500">
+            Opens your scanner workspace. This browser must be able to reach the configured
+            scanner; preparation uses its saved exams and roster. Completed grades can sync when
+            cloud synchronization is configured on the scanner.
+          </p>
+        </CardContent>
+      </Card>
       {message && (
         <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs text-indigo-800">
           {message}
@@ -359,8 +382,8 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
                       <Lock className="h-3.5 w-3.5" />
                       {activeAssessment.closed_at ? 'Reopen' : 'Close Exam'}
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => window.print()}>
-                      <Printer className="h-3.5 w-3.5" /> Print QR Roster Sheet
+                    <Button variant="outline" size="sm" disabled={!endpoints.edgeUrl} onClick={() => window.open(`${endpoints.edgeUrl.replace(/\/+$/, '')}/exam-papers`, '_blank', 'noopener,noreferrer')}>
+                      <Printer className="h-3.5 w-3.5" /> Prepare Exam PDF
                     </Button>
                     <Button size="sm" onClick={() => void handleSaveNewVersionAndRegrade()} disabled={busy}>
                       <RefreshCw className="h-3.5 w-3.5" /> Save &amp; Re-Grade All
@@ -500,28 +523,6 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
                 </CardContent>
               </Card>
 
-              {/* Printable QR Identity Roster Sheet */}
-              <Card className="hidden print:block">
-                <CardHeader>
-                  <CardTitle>{activeAssessment.title} — Student QR Identity Roster</CardTitle>
-                </CardHeader>
-                <CardContent className="grid grid-cols-2 gap-4">
-                  {dataset.students
-                    .filter((s) => !s.archived)
-                    .map((s) => (
-                      <div
-                        key={s.id}
-                        className="rounded border border-slate-300 p-3 print-break-inside-avoid"
-                      >
-                        <div className="font-semibold">{s.name}</div>
-                        <div className="text-xs">School ID: {s.student_code}</div>
-                        <div className="mt-1 font-mono text-[10px] text-slate-600">
-                          QR UUID: {s.id}
-                        </div>
-                      </div>
-                    ))}
-                </CardContent>
-              </Card>
             </>
           )}
         </div>

@@ -61,6 +61,17 @@ assignment_ref=?
 """,
             (assignment["student_ref"], assignment["id"]),
         ).fetchone()[0]
+        collecting = db.execute(
+            "SELECT COUNT(*) FROM local_paper_attempts WHERE assignment_ref=? "
+            "AND submission_ref IS NULL AND (? IS NULL OR captured_at>=?)",
+            (
+                assignment["id"],
+                final["captured_at"] if final else None,
+                final["captured_at"] if final else None,
+            ),
+        ).fetchone()[0]
+        any_submission += collecting
+        pending += collecting
         unassigned = db.execute(
             """
 SELECT COUNT(*) FROM local_submissions s JOIN local_exams e ON

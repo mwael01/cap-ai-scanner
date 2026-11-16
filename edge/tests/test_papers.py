@@ -1,0 +1,306 @@
+"""PDF-to-student-grade acceptance with generated multi-page camera fixtures."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from edge_node.api import create_app
+from edge_node.camera import CapturedImage
+from edge_node.config import Settings
+from edge_node.grading import grade_sheet, jpeg
+from edge_node.layout import Template
+from edge_node.local_store import LocalStore, StorageError
+from edge_node.paper_models import PaperCreate, paper_template
+from edge_node.paper_render import render_paper
+from edge_node.quality import inspect_quality
+from edge_node.sheets import camera_frame, usb_camera_frame
+from edge_node.student_identity import read_identity
+from edge_node.student_models import StudentCreate
+
+DEFINITION = (
+    Path(__file__).resolve().parents[2] / "templates/exams/virtual-science.json"
+)
+
+
+class PaperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings = Settings(
+            _env_file=None,
+            mock_camera=True,
+            sync_enabled=False,
+            display_enabled=False,
+            local_db_path=self.root / "scanner_local.db",
+            capture_dir=self.root / "captures",
+            calibration_dir=self.root / "calibration",
+            local_min_free_mb=0,
+        )
+        self.app = create_app(self.settings, hardware_outputs=False)
+        self.client = self.enterContext(TestClient(self.app))
+        self.store = self.app.state.store
+        self.student = self.store.create_student(
+            StudentCreate(student_code="0012", name="أحمد محمد / Ahmed")
+        )
+        self.other = self.store.create_student(
+            StudentCreate(student_code="0013", name="Virtual Student Two")
+        )
+        self.definition = json.loads(DEFINITION.read_text())
+        response = self.client.post("/papers/local", json=self.definition)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.exam = response.json()
+        self.template = Template.model_validate(self.exam["template"])
+        self.attempt = uuid4().hex
+        self.marks = {q: [a] for q, a in self.exam["answer_key"].items()}
+
+    def frame(self, page, *, student=None, attempt=None, marks=None, exam=None):
+        pixels = render_paper(
+            self.template,
+            exam or self.exam["id"],
+            student or self.student,
+            attempt or self.attempt,
+            page,
+            self.marks if marks is None else marks,
+        )
+        return jpeg(camera_frame(pixels, skewed=page % 2 == 0))
+
+    def upload(self, frame, *, exam=None):
+        return self.client.post(
+            "/api/scan/upload",
+            params={"exam_id": exam or self.exam["id"]},
+            content=frame,
+            headers={"Content-Type": "image/jpeg"},
+        )
+
+    def test_out_of_order_interleaved_students_duplicate_and_offline_reopen(self):
+        marks = {**self.marks, "q4": ["A"], "q6": ["T"]}
+        frame2 = self.frame(2, marks=marks)
+        first = self.upload(frame2)
+        self.assertEqual(first.status_code, 200, first.text)
+        result = first.json()
+        self.assertFalse(result["paper_status"]["complete"])
+        self.assertEqual(result["paper_status"]["missing_pages"], [1])
+        self.assertEqual(self.store.paper_attempts()[0]["received_pages"], [2])
+        url = result["images"]["raw"]
+        digest = hashlib.sha256(self.client.get(url).content).hexdigest()
+        # Repeating a page with different marks retains the first evidence.
+        duplicate = self.upload(self.frame(2)).json()
+        self.assertTrue(duplicate["paper_status"]["duplicate"])
+        self.assertEqual(
+            hashlib.sha256(self.client.get(url).content).hexdigest(), digest
+        )
+        other_attempt = uuid4().hex
+        other1 = self.upload(self.frame(1, student=self.other, attempt=other_attempt))
+        self.assertEqual(other1.status_code, 200, other1.text)
+        assessment = self.store.assessments(100, 0)["items"][0]
+        closure = self.client.patch(
+            f"/assessments/local/{assessment['id']}",
+            json={
+                "expected_revision": assessment["revision"],
+                "closed_at": "2026-01-01T00:00:00+00:00",
+            },
+        )
+        self.assertEqual(closure.status_code, 200, closure.text)
+        reopened = LocalStore(self.settings.local_db_path, 0)
+        progress = reopened.progress(self.student["id"])
+        self.assertEqual(progress["counts"]["pending"], 1)
+        self.assertEqual(progress["counts"]["missing"], 0)
+        self.assertIsNone(progress["average_percentage"])
+        # New app instance models a restart before the remaining page arrives.
+        with TestClient(create_app(self.settings, hardware_outputs=False)) as client:
+            response = client.post(
+                f"/api/scan/upload?exam_id={self.exam['id']}",
+                content=self.frame(1, marks=marks),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+        self.assertTrue(result["paper_status"]["complete"])
+        self.assertEqual(result["grading"]["objective_score"], 5)
+        self.assertEqual(result["grading"]["objective_max_score"], 8)
+        self.assertEqual(result["capture_id"], self.attempt)
+        self.assertEqual(len(result["grading"]["answers"]), 6)
+        self.assertEqual(
+            self.store.progress(self.student["id"])["average_percentage"], 62.5
+        )
+        self.assertEqual(self.store.image(self.attempt, "page2_raw"), frame2)
+        original = self.store.get_submission(self.attempt)
+        again = self.upload(self.frame(1, marks=marks))
+        self.assertTrue(again.json()["paper_status"]["duplicate"])
+        self.assertEqual(self.store.get_submission(self.attempt), original)
+        self.upload(self.frame(2, student=self.other, attempt=other_attempt))
+        self.assertEqual(
+            self.store.progress(self.other["id"])["average_percentage"], 100
+        )
+        self.assertEqual(len(self.store.list_submissions(100, None, None)["items"]), 2)
+
+    def test_wrong_exam_missing_qr_and_unknown_student_are_rejected(self):
+        for frame in (
+            self.frame(1, exam=uuid4().hex),
+            self.frame(1, student={**self.student, "id": uuid4().hex}),
+        ):
+            response = self.upload(frame)
+            self.assertEqual(response.status_code, 422, response.text)
+        pixels = render_paper(
+            self.template, self.exam["id"], self.student, self.attempt, 1
+        )
+        pixels[self.template.qr_zone.slices()] = 255
+        response = self.upload(jpeg(camera_frame(pixels)))
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.store.paper_attempts(), [])
+
+    def test_manual_student_mismatch_on_camera_capture_is_rejected(self):
+        data = self.frame(1)
+        capture = CapturedImage(data, 2592, 1944, 0.0, False, "mock")
+        with patch("edge_node.camera.MockCamera.capture", return_value=capture):
+            response = self.client.post(
+                "/grade",
+                json={
+                    "exam_id": self.exam["id"],
+                    "student_ref": self.other["id"],
+                },
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.store.paper_attempts(), [])
+
+    def test_completion_failure_rolls_back_page_and_retry_finalizes_once(self):
+        self.assertEqual(self.upload(self.frame(1)).status_code, 200)
+        with patch.object(
+            self.store, "_save", side_effect=StorageError("injected full disk")
+        ):
+            response = self.upload(self.frame(2))
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(self.store.paper_attempts()[0]["scanned_pages"], 1)
+        self.assertIsNone(self.store.get_submission(self.attempt))
+        response = self.upload(self.frame(2))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["paper_status"]["complete"])
+
+    def test_multiple_marks_keep_complete_attempt_pending_teacher_review(self):
+        self.upload(self.frame(1, marks={**self.marks, "q1": ["A", "B"]}))
+        response = self.upload(self.frame(2))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["grading"]["needs_review"])
+        self.assertEqual(
+            self.store.submission_state(self.attempt)["grading_status"], "needs_review"
+        )
+        self.assertEqual(
+            self.store.progress(self.student["id"])["counts"]["pending"], 1
+        )
+
+    def test_copy_ids_cannot_mix_students_or_other_attempt_pages(self):
+        self.upload(self.frame(1))
+        response = self.upload(self.frame(2, student=self.other))
+        self.assertEqual(response.status_code, 409, response.text)
+        second = self.upload(self.frame(2, attempt=uuid4().hex))
+        self.assertFalse(second.json()["paper_status"]["complete"])
+        self.assertEqual(len(self.store.paper_attempts()), 2)
+        self.assertIsNone(self.store.get_submission(self.attempt))
+
+    def test_pdf_downloads_are_real_a4_documents_with_fresh_attempts(self):
+        response = self.client.post(
+            f"/papers/local/{self.exam['id']}/pdf",
+            json={
+                "student_refs": [self.student["id"], self.other["id"]],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text[:100])
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertEqual(response.headers["x-paper-pages"], "4")
+        self.assertIn("attachment;", response.headers["content-disposition"])
+        self.assertTrue(response.content.startswith(b"%PDF-1.4"))
+        self.assertIn(b"/Count 4", response.content)
+        self.assertIn(b"/MediaBox [0 0 595.275591 841.889764]", response.content)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        for path in ("/exam-papers", "/assets/exam-papers.js", "/papers/local"):
+            self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_invalid_definitions_and_uploads_do_not_create_records(self):
+        for changes in (
+            {"title": "   "},
+            {"questions_per_page": 5},
+            {"questions": [{"prompt": "x", "choices": ["a", "b"], "answer": "A"}]},
+        ):
+            response = self.client.post(
+                "/papers/local", json={**self.definition, **changes}
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.upload(b"not a jpeg").status_code, 422)
+        self.assertEqual(self.upload(b"x" * (10 * 1024 * 1024 + 1)).status_code, 413)
+        response = self.client.post(
+            f"/papers/local/{self.exam['id']}/pdf",
+            json={
+                "student_refs": [self.student["id"], self.student["id"]],
+            },
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_maximum_exam_geometry_remains_bounded_and_blank_page_scores_zero(self):
+        body = PaperCreate.model_validate(
+            {
+                **self.definition,
+                "questions": [self.definition["questions"][0]] * 100,
+            }
+        )
+        template, _ = paper_template(body)
+        self.assertEqual(template.page_count, 25)
+        self.assertEqual(template.questions[-1].page, 25)
+        self.assertLess(
+            template.questions[-1].bbox.y + template.questions[-1].bbox.height, 2085
+        )
+        first = self.upload(self.frame(1, marks={}))
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.upload(self.frame(2, marks={}))
+        self.assertEqual(second.status_code, 200, second.text)
+        result = second.json()
+        self.assertEqual(result["grading"]["objective_score"], 0)
+        self.assertEqual(
+            self.store.progress(self.student["id"])["average_percentage"], 0
+        )
+
+    def test_qr_payload_sweep_at_usb_resolution_and_portrait_rotation(self):
+        for index in range(33):
+            ids = [
+                hashlib.sha256(f"paper-{index}-{j}".encode()).hexdigest()[:32]
+                for j in range(3)
+            ]
+            if index == 32:
+                # Pi-observed valid QR mask that the standard finder cannot read.
+                ids = [
+                    "8d4c3fd787d24dda9d5105229a36bd4f",
+                    "a863f93d32f34ebe90cb6b845b7d7749",
+                    "b7dca1a4d5b54146bc1e9ca972f5f811",
+                ]
+            page = index % 2 + 1
+            pixels = render_paper(
+                self.template,
+                ids[0],
+                {**self.student, "id": ids[1]},
+                ids[2],
+                page,
+                self.marks,
+            )
+            self.assertEqual(
+                read_identity(pixels, self.template)["student_ref"], ids[1]
+            )
+            data = jpeg(usb_camera_frame(pixels, skewed=bool(index % 2)))
+            inspection = inspect_quality(data, self.settings)
+            self.assertTrue(inspection.report.accepted, inspection.report)
+            graded = grade_sheet(
+                data,
+                self.template,
+                self.exam["answer_key"],
+                inspection,
+                expected_exam_id=ids[0],
+            )
+            self.assertEqual(graded.identity["student_ref"], ids[1])
+            self.assertEqual(graded.identity["paper"]["attempt_id"], ids[2])
+            self.assertEqual(graded.report["objective_percentage"], 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

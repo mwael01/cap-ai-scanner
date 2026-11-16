@@ -42,3 +42,4 @@ edge/data/
 .pytest_cache/
 .playwright-cli/
 templates/output/
+output/

@@ -28,6 +28,7 @@ from edge_node.camera import (
     UnknownSampleError,
     UsbCamera,
     create_camera,
+    jpeg_dimensions,
 )
 from edge_node.config import Settings
 from edge_node.dashboard import install_dashboard
@@ -44,6 +45,7 @@ from edge_node.layout import (
 )
 from edge_node.lighting import LightingController
 from edge_node.local_store import LocalStore, StorageError, UnknownExamError
+from edge_node.paper_api import paper_router
 from edge_node.quality import assess_quality, inspect_quality
 from edge_node.runtime import Outcome, RuntimeStats
 from edge_node.scanner import install_scanner
@@ -85,14 +87,22 @@ def system_telemetry() -> dict[str, object]:
     return values
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, hardware_outputs: bool = True
+) -> FastAPI:
     settings = settings if settings is not None else Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.indicators = Indicators(settings)
-        app.state.lighting = LightingController(settings)
-        app.state.display = DisplayManager(settings)
+        app.state.indicators = Indicators(settings, enabled=hardware_outputs)
+        app.state.lighting = LightingController(settings, enabled=hardware_outputs)
+        app.state.display = DisplayManager(
+            settings
+            if hardware_outputs
+            else settings.model_copy(
+                update={"display_mode": "disabled", "display_enabled": False}
+            )
+        )
         scanner.display = app.state.display
         app.state.display.show_standby(
             ip=settings.host if settings.host != "0.0.0.0" else "127.0.0.1",
@@ -370,7 +380,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "indicators": app.state.indicators.snapshot(),
                 }
                 if captured_image is not None:
-                    report["timing_scope"] = "background_processing"
+                    report["timing_scope"] = (
+                        "uploaded_image"
+                        if image.camera_mode == "upload"
+                        else "background_processing"
+                    )
                 app.state.last_capture = report
                 logger.bind(**report).info("Image quality pre-check completed")
                 headers.update(
@@ -395,7 +409,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                 if grading_request is not None:
                     graded = grade_sheet(
-                        image.jpeg, template, answer_key, inspection, calibration
+                        image.jpeg,
+                        template,
+                        answer_key,
+                        inspection,
+                        calibration,
+                        expected_exam_id=exam["id"],
                     )
                     identity = app.state.store.resolve_identity(
                         graded.identity, grading_request.student_ref
@@ -423,7 +442,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     report.pop("indicators")
                     report.pop("total_ms")
                     persistence_started = perf_counter()
-                    app.state.store.save(report, graded.images, exam)
+                    if template.packet:
+                        report = app.state.store.save_paper_page(
+                            report, graded.images, exam
+                        )
+                    else:
+                        app.state.store.save(report, graded.images, exam)
                     persistence_ms = round(
                         (perf_counter() - persistence_started) * 1000, 2
                     )
@@ -434,9 +458,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         or grading_request.student_id
                         or "Unassigned"
                     )
-                    score = graded.report.get("objective_score", 0.0)
-                    max_score = graded.report.get("max_possible_points", 10.0)
+                    if identity.get("student_ref"):
+                        student_name = app.state.store.student(identity["student_ref"])[
+                            "name"
+                        ]
+                    score = report["grading"].get("objective_score", 0.0)
+                    max_score = report["grading"]["objective_max_score"]
                     breakdown = f"Score: {score:.1f}/{max_score:.1f}"
+                    if template.packet and not report["paper_status"]["complete"]:
+                        breakdown = (
+                            f"Pages {len(report['paper_status']['received_pages'])}"
+                            f"/{template.page_count} - pending"
+                        )
                     st_id = identity.get("school_id") or grading_request.student_id
                     app.state.display.show_accepted(
                         student_name=str(student_name),
@@ -638,6 +671,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sample: str | None = Query(default=None, max_length=64),
     ) -> Response:
         return capture_image(preview=False, sample=sample, grading_request=request)
+
+    @app.post("/api/scan/upload")
+    async def upload_scan(
+        request: Request,
+        exam_id: str = Query(pattern=r"^[0-9a-f]{32}$"),
+    ) -> Response:
+        # A raw JPEG body avoids a multipart dependency. Bound it while reading.
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 10 * 1024 * 1024:
+                raise HTTPException(413, "Upload a JPEG no larger than 10 MiB")
+            data.extend(chunk)
+        try:
+            width, height = jpeg_dimensions(bytes(data))
+        except CameraError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if width * height > 12_000_000 or min(width, height) < 480:
+            raise HTTPException(422, "Use a JPEG between 480px and 12 megapixels")
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(
+            capture_image,
+            preview=False,
+            sample=None,
+            grading_request=GradeRequest(exam_id=exam_id),
+            captured_image=CapturedImage(
+                bytes(data), width, height, 0.0, False, camera_mode="upload"
+            ),
+        )
 
     @app.get("/grade/latest")
     def latest_grade() -> JSONResponse:
@@ -858,4 +920,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.scanner = scanner
     app.include_router(student_router)
     app.include_router(sync_router)
+    app.include_router(paper_router)
     return app

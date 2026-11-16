@@ -22,6 +22,7 @@ help:
 	@echo "make edge-verify-grading EDGE_URL=http://<pi-ip>:8001 GRADING_CAPTURES=30  Check local OMR and timing"
 	@echo "make edge-verify-persistence EDGE_URL=http://<pi-ip>:8001  Save and verify synthetic offline records"
 	@echo "make edge-verify-students EDGE_URL=http://<pi-ip>:8001  Verify roster/import/review/progress APIs"
+	@echo "make edge-verify-papers EDGE_URL=http://<pi-ip>:8002  Verify downloaded PDFs with virtual multi-page scans"
 	@echo "make edge-display-test      Run ST7789 SPI display diagnostic test"
 	@echo "make edge-peripherals-test  Run buzzer, LED, lighting, and display self-test"
 	@echo "make edge-seed              Seed idempotent exhibition demo data locally"
@@ -31,6 +32,11 @@ help:
 	@echo "make backend-check          Run ruff lint and format checks on backend/"
 	@echo "make backend-test           Run backend pytest suite"
 	@echo "make exam-template  Generate printable A4 PDF/PNG and synthetic grading fixtures"
+	@echo "make training-setup  Install lightweight dataset tools in notebooks/ (no neural packages)"
+	@echo "make training-data   Generate synthetic rubric answers and OCR line images"
+	@echo "make training-audit  Audit generated labels, files, lineage and split separation"
+	@echo "make training-test   Run dataset and metric acceptance tests"
+	@echo "make training-package  Build audited dataset and Colab training ZIPs"
 	@echo "make check          Run Python lint, format, and environment checks"
 	@echo "make test           Run camera, HTTP, image quality, and environment checks"
 
@@ -89,6 +95,10 @@ edge-verify-persistence:
 edge-verify-students:
 	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_students --url "$(EDGE_URL)"
 
+.PHONY: edge-verify-papers
+edge-verify-papers:
+	cd edge && $(UV) run --locked --no-sync python -m edge_node.verify_papers --url "$(EDGE_URL)"
+
 exam-template:
 	cd edge && $(UV) run --locked --group print python ../templates/generate_exam.py
 
@@ -134,3 +144,20 @@ frontend-test:
 
 backend-test:
 	cd backend && $(UV) run --locked --no-sync pytest -v
+
+.PHONY: training-setup training-data training-audit training-test training-package
+training-setup:
+	cd notebooks && $(UV) sync --locked
+
+training-data:
+	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.generate
+
+training-audit:
+	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.audit output/stem-synthetic-v1
+
+training-test:
+	cd notebooks && $(UV) run --locked --extra test python -m unittest discover -s tests -v
+
+training-package:
+	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.build_notebooks
+	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.package

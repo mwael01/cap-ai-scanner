@@ -1,0 +1,142 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const notice = (message) => { $("paper-notice").textContent = message; };
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === "string" ? error.detail : JSON.stringify(error.detail || response.statusText));
+  }
+  return response;
+}
+const json = (value) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+const example = {
+  title: "VIRTUAL TEST - Science objective exam",
+  subject: "Science", class_name: "Grade 12 verification", date: "2026-11-16",
+  questions_per_page: 4,
+  instructions: "Fill one bubble completely. These are generated verification questions.",
+  questions: [
+    { prompt: "Which process uses sunlight to make food?", choices: ["Respiration", "Photosynthesis", "Fermentation", "Digestion"], answer: "B", points: 2 },
+    { prompt: "What is the SI unit of force?", choices: ["Watt", "Joule", "Newton", "Volt"], answer: "C" },
+    { prompt: "What is the chemical formula of water?", choices: ["H2O", "CO2", "O2", "NaCl"], answer: "A" },
+    { prompt: "Which organ pumps blood?", choices: ["Lung", "Liver", "Kidney", "Heart"], answer: "D" },
+    { prompt: "Plants can release oxygen.", kind: "true_false", answer: "T" },
+    { prompt: "Mass is measured in seconds.", kind: "true_false", answer: "F", points: 2 },
+  ],
+};
+$("definition").value = JSON.stringify(example, null, 2);
+
+function option(value, label) {
+  const element = document.createElement("option");
+  element.value = value; element.textContent = label;
+  return element;
+}
+async function refresh() {
+  const selected = $("paper-exam").value;
+  const exams = await (await api("/papers/local")).json();
+  $("paper-exam").replaceChildren(option("", "Choose a prepared exam…"), ...exams.items.map((e) => option(e.id, `${e.title} · ${e.id.slice(0, 8)}`)));
+  if (exams.items.some((e) => e.id === selected)) $("paper-exam").value = selected;
+  const students = [];
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const batch = await (await api(`/students/local?limit=100&offset=${offset}`)).json();
+    students.push(...batch.items);
+    if (batch.items.length < 100) break;
+  }
+  $("paper-students").replaceChildren(...students.filter((s) => !s.archived).map((s) => option(s.id, `${s.student_code} · ${s.name}`)));
+  if (!students.length) notice("Add students in the scanner roster before downloading personalized papers.");
+  await refreshAttempts();
+}
+function examId() {
+  const id = $("paper-exam").value;
+  if (!id) throw new Error("Choose a saved exam first.");
+  return id;
+}
+async function refreshAttempts() {
+  const query = $("paper-exam").value ? `?exam_id=${encodeURIComponent($("paper-exam").value)}` : "";
+  const result = await (await api(`/papers/local/attempts${query}`)).json();
+  $("attempts").replaceChildren(...result.items.map((a) => {
+    const li = document.createElement("li");
+    li.textContent = `${a.student_code} · ${a.name}: ${a.scanned_pages}/${a.page_count} pages · ${a.submission_ref ? "complete - see student progress/review" : "pending pages"} · copy ${a.id.slice(0, 12)}`;
+    for (const page of a.received_pages || []) {
+      const link = document.createElement("a");
+      link.href = `/papers/local/attempts/${a.id}/pages/${page}/images/annotated`;
+      link.target = "_blank"; link.rel = "noreferrer";
+      link.textContent = ` · View page ${page}`;
+      li.append(link);
+    }
+    return li;
+  }));
+}
+function showScan(result) {
+  const status = result.paper_status;
+  const score = result.grading;
+  const studentLabel = [...$("paper-students").options].find((s) => s.value === result.student_ref)?.textContent || result.student_ref || "Unassigned";
+  $("scan-result").textContent = status
+    ? `${studentLabel}\n${status.complete ? "Complete" : "Pending"}${status.duplicate ? " · duplicate page retained" : ""}: pages ${status.received_pages.join(", ")}/${status.page_count}. Missing: ${status.missing_pages.join(", ") || "none"}.\n${status.complete ? `Exam grade: ${score.objective_score}/${score.objective_max_score}${score.needs_review ? " - teacher review required" : ""}` : `This page: ${score.objective_score}/${score.objective_max_score}; exam grade pending.`}\nProcessing: ${result.total_ms} ms.`
+    : JSON.stringify(result, null, 2);
+  const annotated = result.images?.[`page${status?.page}_annotated`] || result.images?.annotated;
+  $("page-overlay").hidden = !annotated;
+  if (annotated) $("page-overlay").src = annotated;
+}
+function action(id, work) {
+  $(id).addEventListener("click", async () => {
+    const buttons = [...document.querySelectorAll("button")];
+    buttons.forEach((b) => { b.disabled = true; });
+    notice("Working…");
+    try { await work(); notice("Ready."); }
+    catch (error) { notice(error.message); }
+    finally { buttons.forEach((b) => { b.disabled = false; }); }
+  });
+}
+action("prepare", async () => {
+  const body = JSON.parse($("definition").value);
+  const exam = await (await api("/papers/local", json(body))).json();
+  await refresh();
+  $("paper-exam").value = exam.id;
+  await refreshAttempts();
+});
+action("refresh", refresh);
+action("add-student", async () => {
+  const student_code = $("new-student-code").value.trim();
+  const name = $("new-student-name").value.trim();
+  if (!student_code || !name) throw new Error("Enter both the school ID and student name.");
+  const student = await (await api("/students/local", json({ student_code, name }))).json();
+  await refresh();
+  $("paper-students").value = student.id;
+  $("new-student-code").value = ""; $("new-student-name").value = "";
+});
+action("refresh-attempts", refreshAttempts);
+action("download", async () => {
+  const student_refs = [...$("paper-students").selectedOptions].map((o) => o.value);
+  if (!student_refs.length) throw new Error("Select at least one student.");
+  const id = examId();
+  const response = await api(`/papers/local/${id}/pdf`, json({ student_refs }));
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a"); link.href = url; link.download = `exam-${id.slice(0, 12)}.pdf`;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+action("capture", async () => {
+  showScan(await (await api("/grade", json({ exam_id: examId() }))).json());
+  await refreshAttempts();
+});
+action("upload", async () => {
+  const id = examId();
+  if (!$("page-files").files.length) throw new Error("Choose one or more JPEG pages.");
+  for (const file of $("page-files").files) {
+    showScan(await (await api(`/api/scan/upload?exam_id=${id}`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: file })).json());
+  }
+  await refreshAttempts();
+});
+$("paper-exam").addEventListener("change", () => refreshAttempts().catch((error) => notice(error.message)));
+$("definition-file").addEventListener("change", async () => {
+  const file = $("definition-file").files[0];
+  if (!file) return;
+  try {
+    if (file.size > 1024 * 1024) throw new Error("Exam definitions must be under 1 MiB.");
+    $("definition").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
+    notice("Definition loaded. Review it, then save a new exam.");
+  } catch (error) { notice(error.message); }
+});
+refresh().catch((error) => notice(error.message));

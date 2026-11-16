@@ -127,3 +127,19 @@ def camera_frame(sheet: np.ndarray, *, skewed: bool = False) -> np.ndarray:
     )
     matrix = cv2.getPerspectiveTransform(source, destination)
     return cv2.warpPerspective(sheet, matrix, (2592, 1944), borderValue=45)
+
+
+def usb_camera_frame(sheet: np.ndarray, *, skewed: bool = False) -> np.ndarray:
+    """Virtual 1920x1080 frame with the page rotated like the portrait USB mount.
+
+    Generated optical fixtures only; this does not represent physical accuracy.
+    """
+    h, w = sheet.shape
+    source = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+    destination = np.float32(
+        [[260, 1035], [290, 65], [1660, 40], [1620, 1010]]
+        if skewed
+        else [[250, 1040], [250, 40], [1664, 40], [1664, 1040]]
+    )
+    matrix = cv2.getPerspectiveTransform(source, destination)
+    return cv2.warpPerspective(sheet, matrix, (1920, 1080), borderValue=45)

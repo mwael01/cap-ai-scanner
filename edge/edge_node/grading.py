@@ -131,12 +131,30 @@ def grade_sheet(
     answer_key: dict[str, str],
     inspection: QualityInspection,
     calibration: Calibration | None = None,
+    expected_exam_id: str | None = None,
 ) -> GradedSheet:
     started = perf_counter()
     warped, alignment_error = warp_sheet(data, template, inspection, calibration)
     warp_ms = (perf_counter() - started) * 1000
     qr_started = perf_counter()
     identity = read_identity(warped, template)
+    paper = identity.get("paper")
+    if template.packet:
+        if (
+            paper is None
+            or paper["exam_id"] != expected_exam_id
+            or paper["page_count"] != template.page_count
+            or not 1 <= paper["page"] <= template.page_count
+        ):
+            raise AlignmentError(
+                "Paper QR is unreadable or does not match the selected exam/version. "
+                "Scan the correct printed page with its QR fully visible."
+            )
+        template = template.model_copy(
+            update={
+                "questions": [q for q in template.questions if q.page == paper["page"]]
+            }
+        )
     qr_ms = (perf_counter() - qr_started) * 1000
     grading_started = perf_counter()
     answers = []
@@ -275,6 +293,7 @@ def grade_sheet(
         )
     return GradedSheet(
         report={
+            **({"paper": paper} if paper else {}),
             "template_id": template.id,
             "template_version": template.version,
             "grading_scope": "objective_only",

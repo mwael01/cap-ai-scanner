@@ -1,0 +1,37 @@
+[project]
+name = "cap-ai-scanner-training"
+version = "0.1.0"
+description = "Reproducible synthetic datasets and Colab-only written grading training"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "numpy>=2,<3",
+  "opencv-python-headless>=4.10,<5",
+  "pillow>=10,<14",
+]
+
+[project.optional-dependencies]
+test = ["matplotlib>=3.9,<4"]
+train = [
+  "torch>=2.6,<2.9",
+  "transformers==4.57.3",
+  "sentencepiece>=0.2,<0.3",
+  "protobuf>=5,<7",
+  "sentence-transformers>=5.1,<6",
+  "datasets>=4,<5",
+  "accelerate>=1,<2",
+  "albumentations>=2,<3",
+  "jiwer>=4,<5",
+  "scikit-learn>=1.6,<2",
+  "matplotlib>=3.9,<4",
+  "optimum-onnx[onnxruntime]>=0.0.3,<1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

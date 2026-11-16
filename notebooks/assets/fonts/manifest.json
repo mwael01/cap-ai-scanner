@@ -1,0 +1,80 @@
+[
+  {
+    "family": "caveat",
+    "font": {
+      "file": "caveat-Caveat.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/Caveat%5Bwght%5D.ttf",
+      "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988"
+    },
+    "license": {
+      "file": "caveat-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/OFL.txt",
+      "sha256": "1f9d81d094273d82f3898a1ee8b598a717d050ecbf5ff7bede105b704880157b"
+    }
+  },
+  {
+    "family": "kalam",
+    "font": {
+      "file": "kalam-Kalam-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/Kalam-Regular.ttf",
+      "sha256": "57cecb63d4608019371954274ae1d8c397764debd5b19d4a33c1efa4dc923c0b"
+    },
+    "license": {
+      "file": "kalam-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/OFL.txt",
+      "sha256": "f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f"
+    }
+  },
+  {
+    "family": "patrickhand",
+    "font": {
+      "file": "patrickhand-PatrickHand-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/patrickhand/PatrickHand-Regular.ttf",
+      "sha256": "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc"
+    },
+    "license": {
+      "file": "patrickhand-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/patrickhand/OFL.txt",
+      "sha256": "377f4f9c19e935228552478eb68cc2ed82910988a60ba60e2ac73b09f32d02d1"
+    }
+  },
+  {
+    "family": "handlee",
+    "font": {
+      "file": "handlee-Handlee-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/handlee/Handlee-Regular.ttf",
+      "sha256": "7b99c0f291b5d52e06c66498a1d0dd6dff45a32e32d13be089c60d2d8dc00445"
+    },
+    "license": {
+      "file": "handlee-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/handlee/OFL.txt",
+      "sha256": "5f1f5510eff7922864bf326ffa1d4a62f01add5193e9367b542378e5a808b500"
+    }
+  },
+  {
+    "family": "indieflower",
+    "font": {
+      "file": "indieflower-IndieFlower-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/indieflower/IndieFlower-Regular.ttf",
+      "sha256": "ccc94b22b156e9c5dfe50fd051f01b097600b252c24473e624bb43a143140a94"
+    },
+    "license": {
+      "file": "indieflower-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/indieflower/OFL.txt",
+      "sha256": "d9cdb075679d15a99bab2a8541b9c4fdc71347502111fbe9affd1d462219d96b"
+    }
+  },
+  {
+    "family": "shadowsintolight",
+    "font": {
+      "file": "shadowsintolight-ShadowsIntoLight.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/shadowsintolight/ShadowsIntoLight.ttf",
+      "sha256": "1347863151acdc00fa281daaba1a3543dbce5870b55f9cf7479a15bb84007681"
+    },
+    "license": {
+      "file": "shadowsintolight-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/shadowsintolight/OFL.txt",
+      "sha256": "0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485"
+    }
+  }
+]

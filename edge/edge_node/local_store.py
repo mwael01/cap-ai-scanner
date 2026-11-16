@@ -19,6 +19,7 @@ from edge_node.layout import (
     load_template,
     resolve_key,
 )
+from edge_node.paper_store import PaperStore
 from edge_node.roster_import import ImportStore
 from edge_node.student_models import StudentError
 from edge_node.student_progress import ProgressStore
@@ -97,7 +98,7 @@ def exam_snapshot(
     }
 
 
-class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore):
+class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore):
     def __init__(self, path: Path, min_free_mb: int = 128) -> None:
         self.path = path
         self.min_free_mb = min_free_mb
@@ -153,6 +154,7 @@ class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore):
                             migrate_v1(db, self.path, self.min_free_mb)
                         )
                     self.ensure_sync_tables(db)
+                    self.ensure_paper_tables(db)
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
                 self._initialized = True
             except (sqlite3.Error, OSError) as exc:
@@ -314,50 +316,55 @@ version_number FROM local_exams
 
     def save(self, report: dict, images: dict[str, bytes], exam: dict) -> None:
         self.require_capacity(sum(len(value) for value in images.values()))
-        grading = report["grading"]
         with self.connection() as db, db:
-            self._insert_exam(db, exam)
+            self._save(db, report, images, exam)
+
+    def _save(
+        self, db: sqlite3.Connection, report: dict, images: dict[str, bytes], exam: dict
+    ) -> None:
+        grading = report["grading"]
+        self._insert_exam(db, exam)
+        db.execute(
+            "INSERT INTO local_submissions "
+            "(id,exam_id,student_id,created_at,camera_mode,demo_sample,objective_score,"
+            "objective_max_score,needs_review,report_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                report["capture_id"],
+                exam["id"],
+                report["student_id"],
+                report["captured_at"],
+                report["camera_mode"],
+                report["demo_sample"],
+                grading["objective_score"],
+                grading["objective_max_score"],
+                int(grading["needs_review"]),
+                compact(report),
+            ),
+        )
+        for answer in grading["answers"]:
             db.execute(
-                "INSERT INTO local_submissions "
-                "(id,exam_id,student_id,created_at,camera_mode,demo_sample,objective_score,"
-                "objective_max_score,needs_review,report_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO local_question_results VALUES (?,?,?,?,?,?)",
                 (
                     report["capture_id"],
-                    exam["id"],
-                    report["student_id"],
-                    report["captured_at"],
-                    report["camera_mode"],
-                    report["demo_sample"],
-                    grading["objective_score"],
-                    grading["objective_max_score"],
-                    int(grading["needs_review"]),
-                    compact(report),
+                    answer["question_id"],
+                    answer["status"],
+                    answer["awarded_points"],
+                    answer["max_points"],
+                    compact(answer),
                 ),
             )
-            for answer in grading["answers"]:
-                db.execute(
-                    "INSERT INTO local_question_results VALUES (?,?,?,?,?,?)",
-                    (
-                        report["capture_id"],
-                        answer["question_id"],
-                        answer["status"],
-                        answer["awarded_points"],
-                        answer["max_points"],
-                        compact(answer),
-                    ),
-                )
-            for name, data in images.items():
-                db.execute(
-                    "INSERT INTO local_images VALUES (?,?,?,?)",
-                    (
-                        report["capture_id"],
-                        name,
-                        hashlib.sha256(data).hexdigest(),
-                        data,
-                    ),
-                )
-            self.record_student_state(db, report, exam)
+        for name, data in images.items():
+            db.execute(
+                "INSERT INTO local_images VALUES (?,?,?,?)",
+                (
+                    report["capture_id"],
+                    name,
+                    hashlib.sha256(data).hexdigest(),
+                    data,
+                ),
+            )
+        self.record_student_state(db, report, exam)
 
     def get_submission(self, submission_id: str | None = None) -> dict | None:
         with self.connection() as db:

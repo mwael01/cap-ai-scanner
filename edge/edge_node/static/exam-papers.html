@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Prepare exam papers · Cap AI Scanner</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/dashboard.css">
+</head>
+<body>
+<main class="workspace">
+  <header class="section-heading">
+    <div><p class="eyebrow">TEACHER WORKSPACE / EXAM PAPERS</p>
+      <h1>Prepare, download, and scan exam papers</h1>
+      <p>Works offline on this scanner. Each student's A4 PDF includes their name, school ID, and a QR identifying the exam, printed copy, and page.</p>
+    </div>
+    <a href="/">Scanner dashboard</a>
+  </header>
+  <p id="paper-notice" role="status" aria-live="polite"></p>
+  <section class="peripherals-section" aria-labelledby="prepare-heading">
+    <h2 id="prepare-heading">1. Prepare an exam</h2>
+    <p>Edit the JSON below or load your saved exam definition. Use four choices and A–D for multiple choice, or true_false and T/F. Each question can have its own points. Up to four questions fit on each page.</p>
+    <label for="definition-file">Load exam definition (JSON)</label>
+    <input id="definition-file" type="file" accept="application/json,.json">
+    <label for="definition">Exam title, metadata, questions, and answer key</label>
+    <textarea id="definition" rows="20" spellcheck="false" style="width:100%;box-sizing:border-box"></textarea>
+    <button id="prepare" type="button">Save new exam</button>
+    <p>Saved exams are immutable. Saving creates a separate assessment; use teacher review to correct an existing grade. The answer key is excluded from student PDFs.</p>
+  </section>
+  <section class="peripherals-section" aria-labelledby="download-heading">
+    <h2 id="download-heading">2. Download personalized papers</h2>
+    <label for="paper-exam">Saved exam</label>
+    <select id="paper-exam"></select>
+    <button id="refresh" type="button">Refresh exams and roster</button>
+    <label for="paper-students">Students (select one or more)</label>
+    <select id="paper-students" multiple size="8" style="width:100%"></select>
+    <div class="inline-form">
+      <label>School ID <input id="new-student-code" maxlength="64" autocomplete="off"></label>
+      <label>Student name <input id="new-student-name" maxlength="160" autocomplete="off"></label>
+      <button id="add-student" type="button">Add roster student</button>
+    </div>
+    <button id="download" type="button">Download A4 exam PDF</button>
+    <p>At most 50 pages per download. Print A4, actual size (100%), without extra margins. Each download creates a new printed attempt; keep pages from the same copy together.</p>
+  </section>
+  <section class="peripherals-section" aria-labelledby="scan-heading">
+    <h2 id="scan-heading">3. Scan and grade locally</h2>
+    <p>Select the saved exam above. Scan pages in any order. The student receives one grade when every page is collected; uncertain or multiple marks require teacher review. Repeat scans keep the first page unchanged. Download a new copy for a new attempt.</p>
+    <button id="capture" type="button">Capture one page from camera</button>
+    <label for="page-files">Or upload generated/camera JPEG pages</label>
+    <input id="page-files" type="file" accept="image/jpeg,.jpg,.jpeg" multiple>
+    <button id="upload" type="button">Grade uploaded pages</button>
+    <p>For automatic camera capture, choose this saved exam under “Background analysis” on the scanner dashboard.</p>
+    <pre id="scan-result" aria-live="polite" style="white-space:pre-wrap"></pre>
+    <img id="page-overlay" alt="Last scanned page with grading annotations" hidden style="max-width:100%;max-height:70vh">
+    <h3>Collected papers</h3>
+    <button id="refresh-attempts" type="button">Refresh page status</button>
+    <ul id="attempts" class="compact-list"></ul>
+  </section>
+</main>
+<script src="/assets/exam-papers.js" type="module"></script>
+</body>
+</html>
