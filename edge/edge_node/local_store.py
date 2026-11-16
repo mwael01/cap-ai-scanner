@@ -12,6 +12,7 @@ from threading import RLock
 from typing import Any
 from uuid import uuid4
 
+from edge_node.cloud_store import CloudStore
 from edge_node.layout import (
     CreateExamRequest,
     GradeRequest,
@@ -98,7 +99,9 @@ def exam_snapshot(
     }
 
 
-class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore):
+class LocalStore(
+    StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore, CloudStore
+):
     def __init__(self, path: Path, min_free_mb: int = 128) -> None:
         self.path = path
         self.min_free_mb = min_free_mb
@@ -155,6 +158,7 @@ class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore
                         )
                     self.ensure_sync_tables(db)
                     self.ensure_paper_tables(db)
+                    self.ensure_cloud_tables(db)
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
                 self._initialized = True
             except (sqlite3.Error, OSError) as exc:
@@ -200,7 +204,7 @@ class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore
                 "submissions": counts["total"],
                 "exams": exams,
                 "pending_sync": counts["pending"],
-                "cloud_sync": "not_implemented",
+                "cloud_sync": "available",
                 "database_mb": round(self.path.stat().st_size / 1024**2, 2),
                 "free_mb": round(shutil.disk_usage(self.path.parent).free / 1024**2, 1),
                 "min_free_mb": self.min_free_mb,
@@ -213,7 +217,7 @@ class LocalStore(StudentStore, ImportStore, ProgressStore, SyncStore, PaperStore
                 "available": False,
                 "mode": "local_only",
                 "detail": str(exc),
-                "cloud_sync": "not_implemented",
+                "cloud_sync": "available",
             }
 
     @staticmethod

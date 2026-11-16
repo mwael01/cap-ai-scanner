@@ -16,6 +16,7 @@ from edge_node.supabase_client import (
     SupabaseClient,
     SupabaseError,
 )
+from edge_node.sync_store import equivalent
 
 PULL_TABLES = (
     "subjects",
@@ -25,6 +26,11 @@ PULL_TABLES = (
     "assessments",
     "exams",
     "exam_assignments",
+    "exam_assignment_classes",
+    "submissions",
+    "grading_revisions",
+    "submission_answers",
+    "student_link_events",
 )
 
 
@@ -133,225 +139,234 @@ class SyncWorker:
             **summary,
         }
 
+    def _conflict(self, table: str, row: dict, remote: dict | None) -> None:
+        self.store.record_conflict(
+            table_name=table,
+            entity_id=str(row["id"]),
+            conflict_type="remote_revision_mismatch",
+            base_revision=(self.store.sync_base(table, str(row["id"])) or {}).get(
+                "revision"
+            ),
+            local_row=row,
+            remote_row=remote or {},
+            remote_revision=(remote or {}).get("revision"),
+        )
+
+    def _push_versioned(
+        self, client: SupabaseClient, table: str, row: dict, *, defer: str | None = None
+    ) -> bool:
+        eid = str(row["id"])
+        if self.store.has_open_conflict(table, eid):
+            return False
+        payload = _serialize_row(table, row)
+        if defer:
+            payload[defer] = None
+        existing = client.fetch_by_field(table, "id", eid)
+        remote = existing[0] if existing else None
+        try:
+            if remote is None:
+                client.insert_row(table, payload)
+            elif defer:
+                base = self.store.sync_base(table, eid)
+                if not (
+                    (
+                        equivalent(table, row, remote)
+                        and int(row["revision"]) == int(remote["revision"])
+                    )
+                    or (
+                        base
+                        and int(base["revision"]) == int(remote["revision"])
+                        and equivalent(table, base, remote)
+                    )
+                    or (
+                        not base and int(remote["revision"]) == int(row["revision"]) - 1
+                    )
+                ):
+                    raise RevisionConflictError("Concurrent remote edit", remote)
+                return True  # Keep the old pointer until its new dependency exists.
+            elif equivalent(table, payload, remote) and int(payload["revision"]) == int(
+                remote["revision"]
+            ):
+                pass
+            else:
+                base = self.store.sync_base(table, eid)
+                expected = int(base["revision"]) if base else int(row["revision"]) - 1
+                if int(remote["revision"]) != expected or (
+                    base and not equivalent(table, base, remote)
+                ):
+                    raise RevisionConflictError("Concurrent remote edit", remote)
+                client.update_if_revision(table, eid, expected, payload)
+        except RevisionConflictError as exc:
+            remote_rows = client.fetch_by_field(table, "id", eid)
+            self._conflict(
+                table, row, exc.remote_row or (remote_rows[0] if remote_rows else None)
+            )
+            return False
+        if defer:
+            self.store.remember_base(table, payload)
+        else:
+            self.store.acknowledge(table, row)
+        return True
+
+    def _push_immutable(self, client: SupabaseClient, table: str, row: dict) -> bool:
+        eid = str(row["id"])
+        if self.store.has_open_conflict(table, eid):
+            return False
+        existing = client.fetch_by_field(table, "id", eid)
+        if not existing:
+            try:
+                client.insert_row(table, _serialize_row(table, row))
+            except RevisionConflictError as exc:
+                self._conflict(table, row, exc.remote_row)
+                return False
+        self.store.mark_entity_synced(table, eid)
+        return True
+
     def sync_once(self) -> dict[str, Any]:
-        """Run one bidirectional sync cycle (pull + dependency-ordered push)."""
+        """Retryable dependency-ordered sync; final pointers are acknowledged last."""
         if not self.is_configured():
             return {
                 "ok": False,
                 "error": "Supabase URL and anon key are not configured.",
                 **self.status(),
             }
-        with self._sync_lock:
+        if not self._sync_lock.acquire(blocking=False):
+            return {
+                "ok": False,
+                "error": "A sync cycle is already running.",
+                "busy": True,
+                **self.status(),
+            }
+        pulled = {"inserted": 0, "updated": 0, "unchanged": 0, "conflicts": 0}
+        pushed = images_uploaded = 0
+        try:
             client = self._get_client()
-            pulled = {"inserted": 0, "updated": 0, "unchanged": 0, "conflicts": 0}
-            pushed = 0
-            images_uploaded = 0
-            conflicts = 0
-            try:
-                for table in PULL_TABLES:
-                    remote_rows = client.fetch_all(table)
-                    for r in remote_rows:
-                        outcome = self.store.apply_remote_row(table, r)
-                        if outcome == "conflict":
-                            pulled["conflicts"] += 1
-                            conflicts += 1
-                        elif outcome in pulled:
-                            pulled[outcome] += 1
+            bundle = {table: client.fetch_all(table) for table in PULL_TABLES}
+            pulled = self.store.apply_remote_bundle(bundle)
+            pending = self.store.pending_for_push()
+            deferred = []
+            for table in (
+                "subjects",
+                "classes",
+                "students",
+                "enrollments",
+                "assessments",
+            ):
+                for row in pending[table]:
+                    defer = (
+                        "points_exam_id"
+                        if table == "assessments" and row.get("points_exam_id")
+                        else None
+                    )
+                    if self._push_versioned(client, table, row, defer=defer):
+                        if defer:
+                            deferred.append(row)
+                        else:
+                            pushed += 1
+            for row in pending["exams"]:
+                pushed += self._push_immutable(client, "exams", row)
+            for row in deferred:
+                pushed += self._push_versioned(client, "assessments", row)
+            for row in pending["exam_assignments"]:
+                pushed += self._push_versioned(client, "exam_assignments", row)
+            for row in pending["exam_assignment_classes"]:
+                client.upsert_row("exam_assignment_classes", row)
+                self.store.mark_entity_synced(
+                    "exam_assignment_classes",
+                    f"{row['assignment_ref']}:{row['class_ref']}",
+                )
+                pushed += 1
 
-                pending = self.store.pending_for_push()
-                pending_exam_ids = {str(e["id"]) for e in pending["exams"]}
-                deferred_assessment_points: list[tuple[str, dict[str, Any]]] = []
-
-                # 1. Versioned metadata tables (support optimistic revision checks)
-                for table in (
-                    "subjects",
-                    "classes",
-                    "students",
-                    "enrollments",
-                    "assessments",
+            accepted = []
+            for row in pending["submissions"]:
+                if self._push_versioned(
+                    client, "submissions", row, defer="active_grading_revision_ref"
                 ):
-                    for row in pending[table]:
-                        eid = str(row["id"])
-                        if self.store.has_open_conflict(table, eid):
-                            continue
-                        payload = _serialize_row(table, row)
-                        defer_points_exam = (
-                            table == "assessments"
-                            and payload.get("points_exam_id") in pending_exam_ids
-                        )
-                        if defer_points_exam:
-                            full_payload = dict(payload)
-                            payload["points_exam_id"] = None
-                        try:
-                            rev = int(row.get("revision", 1))
-                            if rev > 1:
-                                try:
-                                    client.update_if_revision(
-                                        table, eid, rev - 1, payload
-                                    )
-                                except RevisionConflictError as exc:
-                                    if exc.remote_row is None:
-                                        client.upsert_row(table, payload)
-                                    else:
-                                        raise
-                            else:
-                                client.upsert_row(table, payload)
-                            if defer_points_exam:
-                                deferred_assessment_points.append((eid, full_payload))
-                            else:
-                                self.store.mark_entity_synced(table, eid)
-                                pushed += 1
-                        except RevisionConflictError as exc:
-                            self.store.record_conflict(
-                                table_name=table,
-                                entity_id=eid,
-                                conflict_type="remote_revision_mismatch",
-                                base_revision=int(row.get("revision", 1)) - 1,
-                                local_row=row,
-                                remote_row=exc.remote_row or {},
-                                remote_revision=(
-                                    exc.remote_row.get("revision")
-                                    if exc.remote_row
-                                    else None
-                                ),
-                            )
-                            conflicts += 1
-
-                # 2. Immutable exam snapshots
-                for row in pending["exams"]:
-                    eid = str(row["id"])
-                    client.upsert_row("exams", _serialize_row("exams", row))
-                    self.store.mark_entity_synced("exams", eid)
-                    pushed += 1
-
-                # 2b. Link assessments.points_exam_id now that exams exist
-                for eid, full_payload in deferred_assessment_points:
-                    client.upsert_row("assessments", full_payload)
-                    self.store.mark_entity_synced("assessments", eid)
-                    pushed += 1
-
-                # 3. Assignments & class links
-                for row in pending["exam_assignments"]:
-                    eid = str(row["id"])
-                    if self.store.has_open_conflict("exam_assignments", eid):
-                        continue
+                    accepted.append(row)
+            blocked = {row["id"] for row in pending["submissions"]} - {
+                row["id"] for row in accepted
+            }
+            for row in pending["grading_revisions"]:
+                if row["submission_ref"] not in blocked:
+                    pushed += self._push_immutable(client, "grading_revisions", row)
+            for row in pending["question_results"]:
+                if row["submission_id"] not in blocked:
                     client.upsert_row(
-                        "exam_assignments", _serialize_row("exam_assignments", row)
+                        "submission_answers", _serialize_row("submission_answers", row)
                     )
-                    self.store.mark_entity_synced("exam_assignments", eid)
-                    pushed += 1
-
-                for row in pending["exam_assignment_classes"]:
-                    eid = f"{row['assignment_ref']}:{row['class_ref']}"
-                    client.upsert_row("exam_assignment_classes", dict(row))
-                    self.store.mark_entity_synced("exam_assignment_classes", eid)
-                    pushed += 1
-
-                # 4. Submissions + answers + grading revisions + link events
-                answers_by_sub: dict[str, list[dict[str, Any]]] = {}
-                for ans in pending["question_results"]:
-                    answers_by_sub.setdefault(str(ans["submission_id"]), []).append(ans)
-
-                for row in pending["submissions"]:
-                    sid = str(row["id"])
-                    sub_payload = _serialize_row("submissions", row)
-                    # active_grading_revision_ref is set after grading_revisions push
-                    active_rev_ref = sub_payload.pop(
-                        "active_grading_revision_ref", None
-                    )
-                    sub_payload["active_grading_revision_ref"] = None
-                    client.upsert_row("submissions", sub_payload)
-                    for ans in answers_by_sub.get(sid, []):
-                        client.upsert_row(
-                            "submission_answers",
-                            _serialize_row("submission_answers", ans),
-                        )
-                    self.store.mark_entity_synced("submissions", sid)
-                    pushed += 1
-                    if active_rev_ref:
-                        row["_pending_active_rev_ref"] = active_rev_ref
-
-                for row in pending["grading_revisions"]:
-                    gid = str(row["id"])
-                    client.upsert_row(
-                        "grading_revisions", _serialize_row("grading_revisions", row)
-                    )
-                    self.store.mark_entity_synced("grading_revisions", gid)
-                    pushed += 1
-
-                for row in pending["submissions"]:
-                    if row.get("_pending_active_rev_ref"):
-                        client.upsert_row(
-                            "submissions",
-                            {
-                                "id": row["id"],
-                                "exam_id": row["exam_id"],
-                                "created_at": row["created_at"],
-                                "camera_mode": row["camera_mode"],
-                                "objective_score": row["objective_score"],
-                                "objective_max_score": row["objective_max_score"],
-                                "needs_review": bool(row["needs_review"]),
-                                "report_json": (
-                                    json.loads(row["report_json"])
-                                    if isinstance(row["report_json"], str)
-                                    else row["report_json"]
-                                ),
-                                "active_grading_revision_ref": row[
-                                    "_pending_active_rev_ref"
-                                ],
-                            },
-                        )
-
-                for row in pending["student_link_events"]:
-                    lid = str(row["id"])
-                    client.upsert_row(
-                        "student_link_events",
-                        _serialize_row("student_link_events", row),
-                    )
-                    self.store.mark_entity_synced("student_link_events", lid)
-                    pushed += 1
-
-                # 5. JPEG uploads to exam-scans
-                for img in pending["images"]:
-                    sid = str(img["submission_id"])
-                    name = str(img["name"])
-                    sha256 = str(img["sha256"])
-                    path = _storage_path(str(img["exam_id"]), sid, name)
-                    client.upload_image(path, bytes(img["jpeg"]))
-                    client.upsert_row(
-                        "submission_images",
-                        {
-                            "submission_id": sid,
-                            "name": name,
-                            "sha256": sha256,
-                            "storage_path": path,
-                        },
-                    )
-                    self.store.mark_entity_synced(
-                        "submission_images", f"{sid}:{name}", fingerprint=sha256
-                    )
-                    images_uploaded += 1
-
-                self.store.set_sync_meta("last_sync_at", _now_iso())
-                self.store.set_sync_meta("metadata_complete", "true")
-                self.store.set_sync_meta("last_error", "")
-                return {
-                    "ok": True,
-                    "pulled": pulled,
-                    "pushed": pushed,
-                    "images_uploaded": images_uploaded,
-                    "conflicts": conflicts,
-                    **self.status(),
-                }
-            except SupabaseError as exc:
-                self.store.set_sync_meta("last_error", str(exc))
-                logger.warning("Supabase sync cycle error: {}", exc)
-                return {
-                    "ok": False,
-                    "error": str(exc),
-                    "pulled": pulled,
-                    "pushed": pushed,
-                    "images_uploaded": images_uploaded,
-                    "conflicts": conflicts,
-                    **self.status(),
-                }
+            for row in accepted:
+                # Do not clear the outbox until every required revision/answer and
+                # active revision reference has reached the server successfully.
+                if not self.store.has_open_conflict(
+                    "grading_revisions", row.get("active_grading_revision_ref", "")
+                ):
+                    pushed += self._push_versioned(client, "submissions", row)
+            for row in pending["student_link_events"]:
+                if row["submission_ref"] not in blocked:
+                    pushed += self._push_immutable(client, "student_link_events", row)
+            for img in pending["images"]:
+                sid, name = str(img["submission_id"]), str(img["name"])
+                if sid in blocked:
+                    continue
+                path = _storage_path(str(img["exam_id"]), sid, name)
+                data = self.store.image(sid, name)
+                if data is None:
+                    raise SupabaseError(f"Local image missing: {sid}/{name}")
+                client.upload_image(path, data)
+                client.upsert_row(
+                    "submission_images",
+                    {
+                        "submission_id": sid,
+                        "name": name,
+                        "sha256": img["sha256"],
+                        "storage_path": path,
+                    },
+                )
+                self.store.mark_entity_synced(
+                    "submission_images", f"{sid}:{name}", fingerprint=img["sha256"]
+                )
+                images_uploaded += 1
+            for image in self.store.pending_paper_images():
+                attempt, page, name = image["attempt_ref"], image["page"], image["name"]
+                data = self.store.paper_image(attempt, page, name)
+                if data is None:
+                    raise SupabaseError("Stored paper image is missing")
+                path = (
+                    f"papers/scans/{image['exam_id']}/{attempt}/page{page}/{name}.jpg"
+                )
+                client.upload_image(path, data)
+                self.store.mark_entity_synced(
+                    "paper_images", f"{attempt}:{page}:{name}"
+                )
+                images_uploaded += 1
+            for export in self.store.pending_pdf_exports():
+                client.upload_object(
+                    export["storage_path"],
+                    self.store.pdf_export(export["storage_path"]),
+                    "application/pdf",
+                )
+                self.store.acknowledge_pdf(export["id"])
+            self.store.set_sync_meta("last_sync_at", _now_iso())
+            self.store.set_sync_meta("metadata_complete", "true")
+            self.store.set_sync_meta("last_error", "")
+            return {
+                "ok": True,
+                "pulled": pulled,
+                "pushed": pushed,
+                "images_uploaded": images_uploaded,
+                "conflicts": pulled["conflicts"],
+                **self.status(),
+            }
+        except (SupabaseError, ValueError, RuntimeError) as exc:
+            self.store.set_sync_meta("last_error", str(exc))
+            logger.warning("Supabase sync cycle error: {}", exc)
+            return {
+                "ok": False,
+                "error": str(exc),
+                "pulled": pulled,
+                "pushed": pushed,
+                "images_uploaded": images_uploaded,
+                **self.status(),
+            }
+        finally:
+            self._sync_lock.release()

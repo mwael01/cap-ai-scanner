@@ -14,6 +14,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, ValidationError
@@ -30,6 +31,7 @@ from edge_node.camera import (
     create_camera,
     jpeg_dimensions,
 )
+from edge_node.cloud_bridge import CloudBridge
 from edge_node.config import Settings
 from edge_node.dashboard import install_dashboard
 from edge_node.display import DisplayManager
@@ -110,9 +112,11 @@ def create_app(
         )
         scanner.start()
         app.state.sync_worker.start()
+        app.state.cloud_bridge.start()
         try:
             yield
         finally:
+            app.state.cloud_bridge.close()
             app.state.sync_worker.close()
             scanner.close()
             if isinstance(camera, UsbCamera):
@@ -132,6 +136,16 @@ def create_app(
     app.state.last_capture = None
     app.state.store = LocalStore(settings.local_db_path, settings.local_min_free_mb)
     app.state.sync_worker = SyncWorker(app.state.store, settings)
+    app.state.cloud_bridge = CloudBridge(
+        app.state.store, settings, app.state.sync_worker
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Content-Type"],
+        expose_headers=["X-Storage-Path", "X-Paper-Pages", "Content-Disposition"],
+    )
     app.state.runtime = RuntimeStats()
     provider_lock = Lock()
 
@@ -215,6 +229,14 @@ def create_app(
         indicators = app.state.indicators.snapshot()
         lighting = app.state.lighting.snapshot()
         storage = app.state.store.status()
+        storage["cloud_sync"] = (
+            "enabled"
+            if settings.sync_enabled and app.state.sync_worker.is_configured()
+            else "disabled"
+        )
+        storage["mode"] = (
+            "offline_first" if storage["cloud_sync"] == "enabled" else "local_only"
+        )
         online = (
             error is None
             and storage["available"]

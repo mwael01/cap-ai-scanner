@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { requestScanner } from '@/lib/scanner';
 import { useDropzone } from 'react-dropzone';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import {
@@ -38,12 +39,14 @@ interface SubmissionStudioProps {
 
 export function SubmissionStudio({
   dataset,
-  endpoints,
   selectedSubmissionId,
   onSelectSubmissionId,
   onRefresh,
 }: SubmissionStudioProps) {
+  const [selectedPage, setSelectedPage] = useState(1);
   const [imageMode, setImageMode] = useState<'annotated' | 'warped' | 'raw'>('annotated');
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [captureExamId, setCaptureExamId] = useState('');
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,49 +122,48 @@ export function SubmissionStudio({
     [activeSub, revisionsBySub],
   );
 
+  const imagePages = Array.from(new Set(subImages.map((image) => image.name.match(/^page(\d+)_/)?.[1]).filter(Boolean).map(Number))).sort((a, b) => a - b);
+  const currentPage = imagePages.includes(selectedPage) ? selectedPage : imagePages[0] || 1;
+  useEffect(() => setSelectedPage(1), [activeSub?.id]);
+
   const activeImageUrl = useMemo(() => {
     if (uploadedPreviewUrl) return uploadedPreviewUrl;
     const match =
+      subImages.find((img) => img.name === `page${currentPage}_${imageMode}`) ??
       subImages.find((img) => img.name === imageMode) ??
       subImages.find((img) => img.name === 'annotated') ??
       subImages[0];
     return match ? getStoragePublicUrl(match.storage_path) : null;
-  }, [imageMode, subImages, uploadedPreviewUrl]);
+  }, [imageMode, subImages, uploadedPreviewUrl, currentPage]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    accept: { 'image/*': ['.jpg', '.jpeg', '.png'] },
+    accept: { 'image/jpeg': ['.jpg', '.jpeg'] },
     maxFiles: 1,
     onDrop: (files) => {
       const file = files[0];
       if (!file) return;
       const url = URL.createObjectURL(file);
       setUploadedPreviewUrl(url);
+      setUploadedFile(file);
       setStatusMsg(
-        endpoints.edgeUrl
-          ? `Loaded ${file.name} for preview. Connect Pi /grade or Heavy AI backend to persist.`
-          : `Loaded ${file.name} locally for inspection.`,
+        `Loaded ${file.name}. Choose its saved exam, then click Grade uploaded JPEG.`,
       );
     },
   });
 
-  const handleScanFromPi = async () => {
-    if (!endpoints.edgeUrl) {
-      setStatusMsg('Configure Edge URL in top-bar Connections to trigger a live Raspberry Pi scan.');
-      return;
-    }
-    setBusy(true);
-    setStatusMsg(null);
+  useEffect(() => () => { if (uploadedPreviewUrl) URL.revokeObjectURL(uploadedPreviewUrl); }, [uploadedPreviewUrl]);
+  const chosenExam = captureExamId || activeSub?.exam_id || dataset.exams[0]?.id || '';
+  const handleScanFromPi = async (upload = false) => {
+    if (!chosenExam) { setStatusMsg('Choose an exam before scanning.'); return; }
+    setBusy(true); setStatusMsg('Waiting for the Pi through Supabase…');
     try {
-      const base = endpoints.edgeUrl.replace(/\/+$/, '');
-      const res = await fetch(`${base}/grade`, { method: 'POST' });
-      if (!res.ok) throw new Error(`Edge returned HTTP ${res.status}`);
-      setStatusMsg('Pi capture & local OMR grading completed. Refreshing...');
+      const result = await requestScanner(upload ? 'upload_scan' : 'capture', { exam_id: chosenExam }, upload ? uploadedFile! : undefined);
+      setStatusMsg(result.cloud_synced ? 'Scan saved and synchronized.' : 'Scan saved on the Pi; synchronization is queued.');
+      if (typeof result.capture_id === 'string' && result.cloud_synced) onSelectSubmissionId(result.capture_id);
+      setUploadedPreviewUrl(null); setUploadedFile(null);
       await onRefresh();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Pi scan failed');
-    } finally {
-      setBusy(false);
-    }
+    } catch (err) { setStatusMsg(err instanceof Error ? err.message : 'Pi scan failed'); }
+    finally { setBusy(false); }
   };
 
   const handleLinkStudent = async () => {
@@ -177,7 +179,7 @@ export function SubmissionStudio({
           )
         : undefined;
 
-      await supabase.from('student_link_events').insert({
+      const { error: linkError } = await supabase.from('student_link_events').insert({
         id: newUuidHex(),
         submission_ref: activeSub.id,
         previous_student_ref: activeSub.student_ref,
@@ -187,6 +189,7 @@ export function SubmissionStudio({
         created_at: now,
       });
 
+      if (linkError) throw linkError;
       const { error } = await supabase
         .from('submissions')
         .update({
@@ -195,7 +198,7 @@ export function SubmissionStudio({
           identity_status: 'manual',
           revision: activeSub.revision + 1,
         })
-        .eq('id', activeSub.id);
+        .eq('id', activeSub.id).eq('revision', activeSub.revision).select('id').single();
       if (error) throw error;
 
       setStatusMsg('Submission linked to student.');
@@ -251,7 +254,7 @@ export function SubmissionStudio({
           needs_review: false,
           revision: activeSub.revision + 1,
         })
-        .eq('id', activeSub.id);
+        .eq('id', activeSub.id).eq('revision', activeSub.revision).select('id').single();
       if (subErr) throw subErr;
 
       setCorrOpen(false);
@@ -266,7 +269,7 @@ export function SubmissionStudio({
 
   const linkedStudent = activeSub?.student_ref ? studentMap.get(activeSub.student_ref) : null;
   const activeExam = activeSub ? examMap.get(activeSub.exam_id) : null;
-  const timings = (activeSub?.report_json?.timings as Record<string, unknown> | undefined) ?? {};
+  const timings = (activeSub?.report_json?.timings as Record<string, unknown> | undefined) ?? activeSub?.report_json ?? {};
   const quality = (activeSub?.report_json?.quality as Record<string, unknown> | undefined) ?? {};
 
   return (
@@ -302,6 +305,8 @@ export function SubmissionStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Select aria-label="Exam to scan" className="w-52" value={chosenExam} onChange={(event) => setCaptureExamId(event.target.value)}><option value="">Choose an exam</option>{dataset.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</Select>
+          {uploadedFile && <Button size="sm" disabled={busy} onClick={() => void handleScanFromPi(true)}>Grade uploaded JPEG</Button>}
           <Button size="sm" onClick={() => void handleScanFromPi()} disabled={busy}>
             <Camera className="h-4 w-4" /> Scan from Raspberry Pi
           </Button>
@@ -351,7 +356,10 @@ export function SubmissionStudio({
                   </Button>
                 ))}
               </div>
-              <span className="text-xs text-slate-500">{activeExam?.title}</span>
+              <div className="flex items-center gap-2">
+                {imagePages.length > 1 && <Select aria-label="Submission page" className="w-28" value={currentPage} onChange={(event) => { setSelectedPage(Number(event.target.value)); setUploadedPreviewUrl(null); }}>{imagePages.map((page) => <option key={page} value={page}>Page {page}</option>)}</Select>}
+                <span className="text-xs text-slate-500">{activeExam?.title}</span>
+              </div>
             </CardHeader>
             <CardContent>
               {activeImageUrl ? (

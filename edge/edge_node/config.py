@@ -83,6 +83,16 @@ class Settings(BaseSettings):
     sync_interval_s: float = Field(default=30.0, ge=5.0, le=3600.0)
     sync_timeout_s: float = Field(default=10.0, ge=1.0, le=60.0)
     backend_url: str | None = None
+    scanner_id: str = Field(default="cap-scanner", pattern=r"^[a-z0-9-]{1,48}$")
+    cloud_bridge_enabled: bool = False
+    cloud_bridge_interval_s: float = Field(default=5, ge=2, le=60)
+    cors_origins: list[str] = Field(
+        default_factory=lambda: [
+            "https://cap-ai-scanner.vercel.app",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+    )
 
     @field_validator(
         "usb_preview_rotation",

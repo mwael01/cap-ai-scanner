@@ -64,6 +64,11 @@ class FakeSupabaseClient:
         store[k] = dict(row)
         return dict(row)
 
+    def insert_row(self, table: str, row: dict) -> dict:
+        if self._key(table, row) in self.tables.get(table, {}):
+            raise RevisionConflictError("Duplicate ID")
+        return self.upsert_row(table, row)
+
     def update_if_revision(
         self, table: str, entity_id: str, expected_revision: int, patch: dict
     ) -> dict:
@@ -271,3 +276,220 @@ class SyncWorkerTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("Network unreachable", res["error"])
         self.assertEqual(res["pending_counts"]["students"], 1)
+
+    def test_multiple_offline_edits_use_last_confirmed_revision(self) -> None:
+        student = self.store.create_student(
+            StudentCreate(student_code="0200", name="Original")
+        )
+        self.assertTrue(self.worker.sync_once()["ok"])
+        self.store.patch_student(
+            student["id"], StudentPatch(expected_revision=1, name="Second")
+        )
+        self.store.patch_student(
+            student["id"], StudentPatch(expected_revision=2, name="Third")
+        )
+        result = self.worker.sync_once()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["open_conflicts"], 0)
+        self.assertEqual(self.fake.tables["students"][student["id"]]["name"], "Third")
+
+    def test_network_failure_before_active_grade_keeps_submission_pending(self) -> None:
+        app = create_app(self.settings, hardware_outputs=False)
+        with TestClient(app) as api:
+            self.assertEqual(
+                api.post(
+                    "/grade?sample=demo-perfect", json={"template_id": "demo-v1"}
+                ).status_code,
+                200,
+            )
+        original = self.fake.update_if_revision
+        failed = False
+
+        def interrupted(table, entity_id, revision, patch):
+            nonlocal failed
+            if (
+                table == "submissions"
+                and patch.get("active_grading_revision_ref")
+                and not failed
+            ):
+                failed = True
+                raise SupabaseError("Interrupted before final pointer")
+            return original(table, entity_id, revision, patch)
+
+        self.fake.update_if_revision = interrupted
+        first = self.worker.sync_once()
+        self.assertFalse(first["ok"])
+        self.assertEqual(first["pending_counts"]["submissions"], 1)
+        second = self.worker.sync_once()
+        self.assertTrue(second["ok"], second)
+        self.assertEqual(second["total_pending"], 0)
+        self.assertTrue(
+            next(iter(self.fake.tables["submissions"].values()))[
+                "active_grading_revision_ref"
+            ]
+        )
+
+    def test_cloud_teacher_correction_pulls_without_changing_capture_bytes(
+        self,
+    ) -> None:
+        app = create_app(self.settings, hardware_outputs=False)
+        with TestClient(app) as api:
+            result = api.post(
+                "/grade?sample=demo-perfect", json={"template_id": "demo-v1"}
+            ).json()
+        sid = result["capture_id"]
+        self.assertTrue(self.worker.sync_once()["ok"])
+        with self.store.connection() as db:
+            original_report = db.execute(
+                "SELECT report_json FROM local_submissions WHERE id=?", (sid,)
+            ).fetchone()[0]
+        original_image = self.store.image(sid, "annotated")
+        grade = dict(next(iter(self.fake.tables["grading_revisions"].values())))
+        grade.update(
+            id="d" * 32,
+            revision_number=2,
+            earned_points=1,
+            source="teacher",
+            reason="Teacher correction",
+        )
+        self.fake.upsert_row("grading_revisions", grade)
+        submission = self.fake.tables["submissions"][sid]
+        submission.update(active_grading_revision_ref=grade["id"], revision=2)
+        pulled = self.worker.sync_once()
+        self.assertTrue(pulled["ok"], pulled)
+        with self.store.connection() as db:
+            row = db.execute(
+                "SELECT * FROM local_submissions WHERE id=?", (sid,)
+            ).fetchone()
+            self.assertEqual(row["active_grading_revision_ref"], grade["id"])
+            self.assertEqual(row["report_json"], original_report)
+        self.assertEqual(self.store.image(sid, "annotated"), original_image)
+        self.assertEqual(pulled["total_pending"], 0)
+
+    def test_edit_during_push_stays_in_outbox(self) -> None:
+        student = self.store.create_student(
+            StudentCreate(student_code="0201", name="Original")
+        )
+        self.assertTrue(self.worker.sync_once()["ok"])
+        self.store.patch_student(
+            student["id"], StudentPatch(expected_revision=1, name="Sending")
+        )
+        original = self.fake.update_if_revision
+        edited = False
+
+        def concurrent(table, entity_id, revision, patch):
+            nonlocal edited
+            if table == "students" and not edited:
+                edited = True
+                self.store.patch_student(
+                    entity_id,
+                    StudentPatch(expected_revision=2, name="Changed during upload"),
+                )
+            return original(table, entity_id, revision, patch)
+
+        self.fake.update_if_revision = concurrent
+        self.assertEqual(self.worker.sync_once()["pending_counts"]["students"], 1)
+        self.assertTrue(self.worker.sync_once()["ok"])
+        self.assertEqual(
+            self.fake.tables["students"][student["id"]]["name"], "Changed during upload"
+        )
+
+    def test_colliding_teacher_revision_numbers_preserve_both_decisions(self) -> None:
+        from uuid import uuid4
+
+        app = create_app(self.settings, hardware_outputs=False)
+        with TestClient(app) as api:
+            sid = api.post(
+                "/grade?sample=demo-perfect", json={"template_id": "demo-v1"}
+            ).json()["capture_id"]
+        self.assertTrue(self.worker.sync_once()["ok"])
+        grade = dict(
+            next(
+                r
+                for r in self.fake.tables["grading_revisions"].values()
+                if r["submission_ref"] == sid
+            )
+        )
+        local_id, remote_id = uuid4().hex, uuid4().hex
+        local = dict(
+            grade,
+            id=local_id,
+            revision_number=2,
+            earned_points=1,
+            source="teacher",
+            reason="Offline teacher review",
+        )
+        with self.store.write() as db:
+            values = {
+                k: json.dumps(v) if k.endswith("_json") else v for k, v in local.items()
+            }
+            values["sync_status"] = "pending"
+            db.execute(
+                "INSERT INTO local_grading_revisions ("
+                + ",".join(values)
+                + ") VALUES ("
+                + ",".join("?" for _ in values)
+                + ")",
+                tuple(values.values()),
+            )
+            db.execute(
+                "UPDATE local_submissions SET active_grading_revision_ref=?,revision=2,"
+                "sync_status='pending' WHERE id=?",
+                (local_id, sid),
+            )
+        remote = dict(
+            grade,
+            id=remote_id,
+            revision_number=2,
+            earned_points=2,
+            source="teacher",
+            reason="Cloud teacher review",
+        )
+        self.fake.upsert_row("grading_revisions", remote)
+        self.fake.tables["submissions"][sid].update(
+            active_grading_revision_ref=remote_id, revision=2
+        )
+        result = self.worker.sync_once()
+        self.assertTrue(result["ok"], result)
+        grade_conflict = next(
+            c
+            for c in self.store.list_conflicts()
+            if c["table_name"] == "grading_revisions"
+        )
+        self.store.resolve_conflict(grade_conflict["id"], "local")
+        result = self.worker.sync_once()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["open_conflicts"], 0)
+        self.assertEqual(
+            self.fake.tables["submissions"][sid]["active_grading_revision_ref"],
+            local_id,
+        )
+        self.assertEqual(
+            self.fake.tables["grading_revisions"][local_id]["revision_number"], 3
+        )
+        self.assertEqual(
+            self.fake.tables["grading_revisions"][remote_id]["revision_number"], 2
+        )
+        retained = self.store.get_conflict(grade_conflict["id"])
+        self.assertEqual(retained["local_data"]["revision_number"], 2)
+        self.assertEqual(retained["local_data"]["reason"], "Offline teacher review")
+
+
+class PaginationTests(unittest.TestCase):
+    def test_every_page_is_read_and_publishable_key_is_not_a_bearer(self) -> None:
+        def handler(request):
+            self.assertNotIn("authorization", request.headers)
+            self.assertEqual(request.headers["apikey"], "sb_publishable_test")
+            offset = int(request.url.params.get("offset", "0"))
+            return httpx.Response(
+                200,
+                json=[{"id": str(i)} for i in range(offset, min(offset + 500, 1201))],
+            )
+
+        with_client = SupabaseClient(
+            "https://example.supabase.co",
+            "sb_publishable_test",
+            transport=httpx.MockTransport(handler),
+        )
+        self.addCleanup(with_client.close)
+        self.assertEqual(len(with_client.fetch_all("students")), 1201)

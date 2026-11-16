@@ -69,13 +69,16 @@ def export_paper(request: Request, exam_id: str, body: PaperExport) -> Response:
             for page in range(1, template.page_count + 1):
                 yield render_paper(template, exam_id, student, attempt, page)
 
+    pdf = paper_pdf(pages())
+    storage_path = store.save_pdf_export(exam_id, pdf)
     return Response(
-        paper_pdf(pages()),
+        pdf,
         media_type="application/pdf",
         headers={
             **HEADERS,
             "Content-Disposition": f'attachment; filename="exam-{exam_id[:12]}.pdf"',
             "X-Paper-Pages": str(len(students) * template.page_count),
+            "X-Storage-Path": storage_path,
         },
     )
 

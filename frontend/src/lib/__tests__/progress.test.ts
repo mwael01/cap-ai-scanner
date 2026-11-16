@@ -3,6 +3,7 @@ import {
   computeClassAnalytics,
   computeStudentProgress,
   parseRosterCsvPreview,
+  resolveSubmissionScore,
 } from '@/lib/progress';
 import { EMPTY_DATASET } from '@/lib/supabase';
 import type { DashboardDataset, Student } from '@/types/domain';
@@ -370,6 +371,14 @@ describe('Student & Class Progress Parity Engine', () => {
       ],
     };
 
+    for (const sub of dataset.submissions) {
+      const id = `grade-${sub.id}`;
+      sub.active_grading_revision_ref = id;
+      dataset.grading_revisions.push({ id, submission_ref: sub.id, exam_id: sub.exam_id,
+        revision_number: 1, earned_points: sub.objective_score, max_points: sub.objective_max_score,
+        answers_json: [], feedback_json: {}, source: 'automated', reason: null, reviewer: null,
+        created_at: sub.created_at, finalized_at: sub.created_at });
+    }
     const analytics = computeClassAnalytics('a1', dataset, Date.parse('2026-11-10T00:00:00Z'));
     expect(analytics.countedCount).toBe(2);
     expect(analytics.meanPct).toBeCloseTo(75, 5);
@@ -380,4 +389,28 @@ describe('Student & Class Progress Parity Engine', () => {
       topDistractor: 'C',
     });
   });
+  it('keeps an incomplete packet pending after closure without inventing a grade', () => {
+    const student = makeStudent();
+    const dataset: DashboardDataset = { ...EMPTY_DATASET, students: [student],
+      assessments: [{ id: 'a', title: 'Packet', subject_ref: null, due_at: null,
+        closed_at: '2026-11-10T00:00:00Z', archived: false,
+        created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+        revision: 1, points_exam_id: null }],
+      exam_assignments: [{ id: 'assignment', assessment_ref: 'a', student_ref: student.id,
+        assigned_at: '2026-11-01T00:00:00Z', max_points: 8, withdrawn_at: null,
+        withdrawal_reason: null, origin: 'teacher', revision: 1 }],
+      paper_attempts: [{ id: 'packet', student_ref: student.id, assignment_ref: 'assignment',
+        captured_at: '2026-11-09T00:00:00Z', submission_ref: null }],
+    };
+    const progress = computeStudentProgress(student, dataset, { nowMs: Date.parse('2026-11-15T00:00:00Z') });
+    expect(progress.exams[0].status).toBe('pending');
+    expect(progress.possible_points).toBe(0);
+  });
+
+  it('does not finalize a submission before its approved revision pointer arrives', () => {
+    const submission = { id: 's', active_grading_revision_ref: null, grading_status: 'final',
+      objective_score: 8, objective_max_score: 10, created_at: '2026-11-10T00:00:00Z' } as DashboardDataset['submissions'][number];
+    expect(resolveSubmissionScore(submission, new Map(), new Map()).isFinal).toBe(false);
+  });
+
 });

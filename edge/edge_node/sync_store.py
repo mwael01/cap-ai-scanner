@@ -37,7 +37,40 @@ CREATE TABLE IF NOT EXISTS local_sync_pushed (
     synced_at TEXT NOT NULL,
     PRIMARY KEY(table_name, entity_id)
 );
+CREATE TABLE IF NOT EXISTS local_sync_bases (
+    table_name TEXT NOT NULL, entity_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+    PRIMARY KEY(table_name, entity_id)
+);
 """
+
+MUTABLE_FIELDS = {
+    "students": ("student_code", "name", "email", "archived"),
+    "classes": ("code", "name", "academic_year", "archived"),
+    "subjects": ("code", "name", "academic_year", "archived"),
+    "enrollments": ("student_ref", "class_ref", "left_at"),
+    "assessments": (
+        "title",
+        "subject_ref",
+        "due_at",
+        "closed_at",
+        "archived",
+        "points_exam_id",
+    ),
+    "exam_assignments": ("withdrawn_at", "withdrawal_reason", "max_points"),
+    "submissions": (
+        "student_ref",
+        "assignment_ref",
+        "identity_status",
+        "grading_status",
+        "active_grading_revision_ref",
+        "needs_review",
+    ),
+}
+
+
+def equivalent(table: str, local: dict, remote: dict) -> bool:
+    return not _row_differs(table, local, remote)
+
 
 SYNC_TABLES_WITH_STATUS = (
     "local_subjects",
@@ -65,6 +98,47 @@ class SyncStore:
 
     def ensure_sync_tables(self, db: sqlite3.Connection) -> None:
         db.executescript(SYNC_DDL)
+
+    def sync_base(self, table: str, entity_id: str) -> dict | None:
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT payload_json FROM local_sync_bases "
+                "WHERE table_name=? AND entity_id=?",
+                (table, entity_id),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def remember_base(self, table: str, row: dict) -> None:
+        with self.write() as db:
+            self._remember_base(db, table, row)
+
+    @staticmethod
+    def _remember_base(db: sqlite3.Connection, table: str, row: dict) -> None:
+        db.execute(
+            "INSERT INTO local_sync_bases VALUES (?,?,?) ON "
+            "CONFLICT(table_name,entity_id) "
+            "DO UPDATE SET payload_json=excluded.payload_json",
+            (table, row["id"], _json_dumps(row)),
+        )
+
+    def acknowledge(self, table: str, snapshot: dict) -> bool:
+        """Only acknowledge the version sent; edits made during HTTP stay pending."""
+        with self.write() as db:
+            self._remember_base(db, table, snapshot)
+            current = db.execute(
+                f"SELECT * FROM local_{table} WHERE id=?", (snapshot["id"],)
+            ).fetchone()
+            if (
+                current is None
+                or int(current["revision"]) != int(snapshot["revision"])
+                or not equivalent(table, dict(current), snapshot)
+            ):
+                return False
+            db.execute(
+                f"UPDATE local_{table} SET sync_status='synced' WHERE id=?",
+                (snapshot["id"],),
+            )
+            return True
 
     def get_sync_meta(self, key: str) -> str | None:
         with self.connection() as db:
@@ -99,6 +173,29 @@ class SyncStore:
                 ")"
             ).fetchone()
             pending_counts["exams"] = int(exams_pending["cnt"])
+            pending_counts["pdfs"] = int(
+                db.execute(
+                    "SELECT COUNT(*) FROM local_file_exports WHERE "
+                    "sync_status='pending'"
+                ).fetchone()[0]
+            )
+            pending_counts["paper_images"] = int(
+                db.execute(
+                    "SELECT COUNT(*) FROM local_paper_images i WHERE NOT EXISTS "
+                    "(SELECT 1 FROM local_sync_pushed p "
+                    "WHERE p.table_name='paper_images' "
+                    "AND p.entity_id=i.attempt_ref || ':' || i.page || ':' || i.name)"
+                ).fetchone()[0]
+            )
+            pending_counts["assignment_classes"] = int(
+                db.execute(
+                    "SELECT COUNT(*) FROM local_exam_assignment_classes c "
+                    "WHERE NOT EXISTS "
+                    "(SELECT 1 FROM local_sync_pushed p "
+                    "WHERE p.table_name='exam_assignment_classes' "
+                    "AND p.entity_id=c.assignment_ref || ':' || c.class_ref)"
+                ).fetchone()[0]
+            )
             imgs_pending = db.execute(
                 "SELECT COUNT(*) AS cnt FROM local_images i "
                 "WHERE NOT EXISTS ("
@@ -193,7 +290,8 @@ class SyncStore:
                     "WHERE sync_status='pending' ORDER BY created_at"
                 ),
                 "images": rows(
-                    "SELECT i.*, s.exam_id FROM local_images i "
+                    "SELECT i.submission_id,i.name,i.sha256,s.exam_id FROM "
+                    "local_images i "
                     "JOIN local_submissions s ON s.id = i.submission_id "
                     "WHERE NOT EXISTS ("
                     "SELECT 1 FROM local_sync_pushed p "
@@ -203,6 +301,21 @@ class SyncStore:
                     ")"
                 ),
             }
+
+    def pending_paper_images(self) -> list[dict]:
+        with self.connection() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT i.attempt_ref,i.page,i.name,a.exam_id "
+                    "FROM local_paper_images i "
+                    "JOIN local_paper_attempts a ON a.id=i.attempt_ref "
+                    "WHERE NOT EXISTS "
+                    "(SELECT 1 FROM local_sync_pushed p "
+                    "WHERE p.table_name='paper_images' "
+                    "AND p.entity_id=i.attempt_ref || ':' || i.page || ':' || i.name)"
+                )
+            ]
 
     def mark_entity_synced(
         self, table_name: str, entity_id: str, fingerprint: str = "synced"
@@ -341,293 +454,200 @@ class SyncStore:
             ).fetchone()
             return self._decode_conflict(dict(row)) if row is not None else None
 
-    def apply_remote_row(self, table_name: str, remote_row: dict[str, Any]) -> str:
-        """Apply a pulled remote row or record a conflict if local edits collide.
-
-        Returns one of: 'inserted', 'updated', 'unchanged', 'conflict'.
-        """
-        entity_id = str(remote_row["id"])
+    def apply_remote_bundle(self, tables: dict[str, list[dict]]) -> dict[str, int]:
+        """One deferred-FK transaction handles assessment/exam and grade cycles."""
+        counts = {"inserted": 0, "updated": 0, "unchanged": 0, "conflicts": 0}
         with self.write() as db:
-            if table_name == "students":
-                code_match = db.execute(
-                    "SELECT * FROM local_students WHERE student_code=? AND id!=?",
-                    (remote_row["student_code"], entity_id),
+            db.execute("PRAGMA defer_foreign_keys=ON")
+            blocked_grades = set()
+            for row in tables.get("grading_revisions", []):
+                collision = db.execute(
+                    "SELECT id FROM local_grading_revisions "
+                    "WHERE submission_ref=? AND revision_number=? AND id!=?",
+                    (row["submission_ref"], row["revision_number"], row["id"]),
                 ).fetchone()
-                if code_match is not None:
-                    self._record_conflict_db(
-                        db,
-                        table_name="students",
-                        entity_id=entity_id,
-                        conflict_type="duplicate_student_code",
-                        base_revision=code_match["revision"],
-                        local_row=dict(code_match),
-                        remote_row=remote_row,
-                        remote_revision=remote_row.get("revision"),
-                    )
-                    return "conflict"
-
-            local_table = f"local_{table_name}"
-            existing = db.execute(
-                f"SELECT * FROM {local_table} WHERE id=?", (entity_id,)
-            ).fetchone()
-
-            if existing is not None and local_table in SYNC_TABLES_WITH_STATUS:
-                if existing["sync_status"] == "pending":
-                    remote_rev = int(remote_row.get("revision", 1))
-                    local_rev = (
-                        int(existing["revision"])
-                        if "revision" in existing.keys()
-                        else 1
-                    )
-                    if remote_rev < local_rev:
-                        return "unchanged"
-                    if remote_rev > local_rev or _row_differs(
-                        table_name, dict(existing), remote_row
+                if collision:
+                    blocked_grades.add(row["id"])
+            for table, rows in tables.items():
+                for row in rows:
+                    if (
+                        table == "submissions"
+                        and row.get("active_grading_revision_ref") in blocked_grades
                     ):
+                        local = dict(
+                            db.execute(
+                                "SELECT * FROM local_submissions WHERE id=?",
+                                (row["id"],),
+                            ).fetchone()
+                        )
                         self._record_conflict_db(
                             db,
-                            table_name=table_name,
-                            entity_id=entity_id,
-                            conflict_type="concurrent_edit",
-                            base_revision=local_rev,
-                            local_row=dict(existing),
-                            remote_row=remote_row,
-                            remote_revision=remote_rev,
+                            table_name=table,
+                            entity_id=row["id"],
+                            conflict_type="grading_revision_collision",
+                            base_revision=local["revision"],
+                            local_row=local,
+                            remote_row=row,
+                            remote_revision=row["revision"],
                         )
-                        return "conflict"
+                        counts["conflicts"] += 1
+                        continue
+                    outcome = self._apply_remote_db(db, table, row)
+                    counts["conflicts" if outcome == "conflict" else outcome] += 1
+        return counts
 
-            if existing is None:
-                self._insert_remote(db, table_name, remote_row)
-                return "inserted"
-            if self._update_remote(db, table_name, remote_row):
-                return "updated"
-            return "unchanged"
+    def apply_remote_row(self, table_name: str, remote_row: dict[str, Any]) -> str:
+        with self.write() as db:
+            return self._apply_remote_db(db, table_name, remote_row)
 
-    def _insert_remote(
-        self, db: sqlite3.Connection, table_name: str, r: dict[str, Any]
-    ) -> None:
-        if table_name == "students":
-            db.execute(
-                "INSERT INTO local_students "
-                "(id,student_code,name,email,archived,created_at,updated_at,"
-                "revision,sync_status) VALUES (?,?,?,?,?,?,?,?,'synced')",
-                (
-                    r["id"],
-                    r["student_code"],
-                    r["name"],
-                    r.get("email"),
-                    int(bool(r.get("archived", False))),
-                    r["created_at"],
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-        elif table_name == "classes":
-            db.execute(
-                "INSERT INTO local_classes "
-                "(id,code,name,academic_year,archived,created_at,updated_at,"
-                "revision,sync_status) VALUES (?,?,?,?,?,?,?,?,'synced')",
-                (
-                    r["id"],
-                    r["code"],
-                    r["name"],
-                    r.get("academic_year"),
-                    int(bool(r.get("archived", False))),
-                    r["created_at"],
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-        elif table_name == "subjects":
-            db.execute(
-                "INSERT INTO local_subjects "
-                "(id,code,name,academic_year,archived,created_at,updated_at,"
-                "revision,sync_status) VALUES (?,?,?,?,?,?,?,?,'synced')",
-                (
-                    r["id"],
-                    r["code"],
-                    r["name"],
-                    r.get("academic_year"),
-                    int(bool(r.get("archived", False))),
-                    r["created_at"],
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-        elif table_name == "enrollments":
-            db.execute(
-                "INSERT INTO local_enrollments "
-                "(id,student_ref,class_ref,joined_at,left_at,revision,sync_status) "
-                "VALUES (?,?,?,?,?,?,'synced')",
-                (
-                    r["id"],
-                    r["student_ref"],
-                    r["class_ref"],
-                    r["joined_at"],
-                    r.get("left_at"),
-                    int(r.get("revision", 1)),
-                ),
-            )
-        elif table_name == "assessments":
-            db.execute(
-                "INSERT INTO local_assessments "
-                "(id,title,subject_ref,due_at,closed_at,archived,created_at,"
-                "updated_at,revision,sync_status,points_exam_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,'synced',?)",
-                (
-                    r["id"],
-                    r["title"],
-                    r.get("subject_ref"),
-                    r.get("due_at"),
-                    r.get("closed_at"),
-                    int(bool(r.get("archived", False))),
-                    r["created_at"],
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                    r.get("points_exam_id"),
-                ),
-            )
-        elif table_name == "exams":
-            tpl = r["template_json"]
-            key = r["answer_key_json"]
-            aq = r.get("active_questions_json", [])
-            db.execute(
-                "INSERT INTO local_exams "
-                "(id,title,template_id,template_json,answer_key_json,created_at,"
-                "assessment_ref,version_number,active_questions_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
-                (
-                    r["id"],
-                    r["title"],
-                    r["template_id"],
-                    tpl if isinstance(tpl, str) else _json_dumps(tpl),
-                    key if isinstance(key, str) else _json_dumps(key),
-                    r["created_at"],
-                    r.get("assessment_ref"),
-                    int(r.get("version_number", 1)),
-                    aq if isinstance(aq, str) else _json_dumps(aq),
-                ),
-            )
-            self.mark_entity_synced("exams", r["id"])
-        elif table_name == "exam_assignments":
-            db.execute(
-                "INSERT INTO local_exam_assignments "
-                "(id,assessment_ref,student_ref,assigned_at,max_points,"
-                "withdrawn_at,withdrawal_reason,origin,revision,sync_status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,'synced')",
-                (
-                    r["id"],
-                    r["assessment_ref"],
-                    r["student_ref"],
-                    r["assigned_at"],
-                    float(r["max_points"]),
-                    r.get("withdrawn_at"),
-                    r.get("withdrawal_reason"),
-                    r.get("origin", "teacher"),
-                    int(r.get("revision", 1)),
-                ),
-            )
+    def _apply_remote_db(self, db: sqlite3.Connection, table: str, row: dict) -> str:
+        allowed = set(MUTABLE_FIELDS) | {
+            "exams",
+            "grading_revisions",
+            "student_link_events",
+            "exam_assignment_classes",
+            "submission_answers",
+        }
+        if table not in allowed:
+            raise ValueError("Unsupported sync table")
+        local_table = (
+            "local_question_results"
+            if table == "submission_answers"
+            else f"local_{table}"
+        )
+        keys = (
+            ("assignment_ref", "class_ref")
+            if table == "exam_assignment_classes"
+            else ("submission_id", "question_id")
+            if table == "submission_answers"
+            else ("id",)
+        )
+        where = " AND ".join(f"{key}=?" for key in keys)
+        values = tuple(row[key] for key in keys)
+        entity_id = ":".join(map(str, values))
+        existing = db.execute(
+            f"SELECT * FROM {local_table} WHERE {where}", values
+        ).fetchone()
+        local = dict(existing) if existing is not None else None
+        # Never guess or merge identities when a school ID maps to another UUID.
+        unique = {
+            "students": ("student_code",),
+            "classes": ("code",),
+            "subjects": ("code",),
+            "enrollments": ("student_ref", "class_ref"),
+            "exam_assignments": ("student_ref", "assessment_ref"),
+            "grading_revisions": ("submission_ref", "revision_number"),
+            "exams": ("assessment_ref", "version_number"),
+        }.get(table)
+        if unique and all(row.get(k) is not None for k in unique):
+            clause = " AND ".join(f"{k}=?" for k in unique)
+            if table == "enrollments":
+                clause += " AND left_at IS NULL"
+                if row.get("left_at") is not None:
+                    clause += " AND 0"
+            collision = db.execute(
+                f"SELECT * FROM {local_table} WHERE {clause} AND id!=?",
+                (*[row[k] for k in unique], row["id"]),
+            ).fetchone()
+            if collision:
+                self._record_conflict_db(
+                    db,
+                    table_name=table,
+                    entity_id=entity_id,
+                    conflict_type="duplicate_student_code"
+                    if table == "students"
+                    else "duplicate_key",
+                    base_revision=collision["revision"]
+                    if "revision" in collision.keys()
+                    else None,
+                    local_row=dict(collision),
+                    remote_row=row,
+                    remote_revision=row.get("revision"),
+                )
+                return "conflict"
+        if local is not None and table in MUTABLE_FIELDS:
+            remote_rev, local_rev = int(row["revision"]), int(local["revision"])
+            base = db.execute(
+                "SELECT payload_json FROM local_sync_bases "
+                "WHERE table_name=? AND entity_id=?",
+                (table, entity_id),
+            ).fetchone()
+            base = json.loads(base[0]) if base else None
+            if local["sync_status"] == "pending":
+                if equivalent(table, local, row) and local_rev == remote_rev:
+                    pass  # A previous HTTP write succeeded before its acknowledgement.
+                elif (
+                    base
+                    and int(base["revision"]) == remote_rev
+                    and equivalent(table, base, row)
+                ):
+                    # Only the local side changed, possibly several times.
+                    return "unchanged"
+                elif not base and remote_rev < local_rev:
+                    return "unchanged"  # Upgrade from the original sync implementation.
+                else:
+                    self._record_conflict_db(
+                        db,
+                        table_name=table,
+                        entity_id=entity_id,
+                        conflict_type="concurrent_edit",
+                        base_revision=base["revision"] if base else local_rev,
+                        local_row=local,
+                        remote_row=row,
+                        remote_revision=remote_rev,
+                    )
+                    return "conflict"
+            elif remote_rev < local_rev:
+                return "unchanged"
+            elif remote_rev == local_rev and equivalent(table, local, row):
+                self._remember_base(db, table, row)
+                return "unchanged"
+        elif local is not None:
+            return "unchanged"  # Original exam/report/revision bytes are immutable.
 
-    def _update_remote(
-        self, db: sqlite3.Connection, table_name: str, r: dict[str, Any]
-    ) -> bool:
-        if table_name == "students":
-            cur = db.execute(
-                "UPDATE local_students SET student_code=?, name=?, email=?, "
-                "archived=?, updated_at=?, revision=?, sync_status='synced' "
-                "WHERE id=? AND revision<=?",
-                (
-                    r["student_code"],
-                    r["name"],
-                    r.get("email"),
-                    int(bool(r.get("archived", False))),
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
+        columns = {r["name"] for r in db.execute(f"PRAGMA table_info({local_table})")}
+        data = {
+            k: _sqlite_value(k, v)
+            for k, v in row.items()
+            if k in columns and k != "sequence"
+        }
+        if table in MUTABLE_FIELDS:
+            data["sync_status"] = "synced"
+        elif "sync_status" in columns:
+            data["sync_status"] = "synced"
+        if local is not None:
+            # Teacher decisions update linkage and selected revision, not capture eviden
+            # ce.
+            changes = {
+                k: data[k]
+                for k in (
+                    *MUTABLE_FIELDS[table],
+                    "revision",
+                    "sync_status",
+                    "updated_at",
+                )
+                if k in data
+            }
+            assignments = ",".join(f"{k}=?" for k in changes)
+            db.execute(
+                f"UPDATE {local_table} SET {assignments} WHERE {where}",
+                (*changes.values(), *values),
             )
-            return cur.rowcount > 0
-        if table_name == "classes":
-            cur = db.execute(
-                "UPDATE local_classes SET code=?, name=?, academic_year=?, "
-                "archived=?, updated_at=?, revision=?, sync_status='synced' "
-                "WHERE id=? AND revision<=?",
-                (
-                    r["code"],
-                    r["name"],
-                    r.get("academic_year"),
-                    int(bool(r.get("archived", False))),
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
+        else:
+            names = ",".join(data)
+            slots = ",".join("?" for _ in data)
+            db.execute(
+                f"INSERT INTO {local_table} ({names}) VALUES ({slots})",
+                tuple(data.values()),
             )
-            return cur.rowcount > 0
-        if table_name == "subjects":
-            cur = db.execute(
-                "UPDATE local_subjects SET code=?, name=?, academic_year=?, "
-                "archived=?, updated_at=?, revision=?, sync_status='synced' "
-                "WHERE id=? AND revision<=?",
-                (
-                    r["code"],
-                    r["name"],
-                    r.get("academic_year"),
-                    int(bool(r.get("archived", False))),
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
+        if table in MUTABLE_FIELDS:
+            self._remember_base(db, table, row)
+        else:
+            db.execute(
+                "INSERT OR REPLACE INTO local_sync_pushed VALUES (?,?,?,?)",
+                (table, entity_id, "synced", _now_iso()),
             )
-            return cur.rowcount > 0
-        if table_name == "enrollments":
-            cur = db.execute(
-                "UPDATE local_enrollments SET left_at=?, revision=?, "
-                "sync_status='synced' WHERE id=? AND revision<=?",
-                (
-                    r.get("left_at"),
-                    int(r.get("revision", 1)),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-            return cur.rowcount > 0
-        if table_name == "assessments":
-            cur = db.execute(
-                "UPDATE local_assessments SET title=?, subject_ref=?, due_at=?, "
-                "closed_at=?, archived=?, updated_at=?, revision=?, "
-                "points_exam_id=?, sync_status='synced' WHERE id=? AND revision<=?",
-                (
-                    r["title"],
-                    r.get("subject_ref"),
-                    r.get("due_at"),
-                    r.get("closed_at"),
-                    int(bool(r.get("archived", False))),
-                    r["updated_at"],
-                    int(r.get("revision", 1)),
-                    r.get("points_exam_id"),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-            return cur.rowcount > 0
-        if table_name == "exam_assignments":
-            cur = db.execute(
-                "UPDATE local_exam_assignments SET withdrawn_at=?, "
-                "withdrawal_reason=?, revision=?, sync_status='synced' "
-                "WHERE id=? AND revision<=?",
-                (
-                    r.get("withdrawn_at"),
-                    r.get("withdrawal_reason"),
-                    int(r.get("revision", 1)),
-                    r["id"],
-                    int(r.get("revision", 1)),
-                ),
-            )
-            return cur.rowcount > 0
-        return False
+        return "updated" if local is not None else "inserted"
 
     def resolve_conflict(
         self,
@@ -645,6 +665,13 @@ class SyncStore:
             raise ValueError("Conflict is already resolved")
 
         table_name = conflict["table_name"]
+        if (
+            table_name == "grading_revisions"
+            and conflict["conflict_type"] == "duplicate_key"
+        ):
+            return self._resolve_grade_collision(conflict, choice)
+        if conflict["conflict_type"] == "grading_revision_collision":
+            raise ValueError("Resolve the linked grading_revisions conflict first.")
         remote_rev = int(conflict["remote_revision"] or 1)
         now = _now_iso()
 
@@ -667,80 +694,35 @@ class SyncStore:
         chosen["updated_at"] = now
 
         with self.write() as db:
-            if table_name == "students":
-                db.execute(
-                    "UPDATE local_students SET student_code=?, name=?, email=?, "
-                    "archived=?, updated_at=?, revision=?, sync_status=? WHERE id=?",
-                    (
-                        chosen["student_code"],
-                        chosen["name"],
-                        chosen.get("email"),
-                        int(bool(chosen.get("archived", False))),
-                        chosen.get("updated_at", now),
-                        new_rev,
-                        sync_status,
-                        conflict["entity_id"],
-                    ),
+            if table_name not in MUTABLE_FIELDS or conflict["conflict_type"] in (
+                "duplicate_student_code",
+                "duplicate_key",
+            ):
+                raise ValueError(
+                    "Resolve the duplicate ID/code or revision number in its "
+                    "owning record; identities and immutable grading history "
+                    "cannot be merged."
                 )
-            elif table_name == "classes":
-                db.execute(
-                    "UPDATE local_classes SET code=?, name=?, academic_year=?, "
-                    "archived=?, updated_at=?, revision=?, sync_status=? WHERE id=?",
-                    (
-                        chosen["code"],
-                        chosen["name"],
-                        chosen.get("academic_year"),
-                        int(bool(chosen.get("archived", False))),
-                        chosen.get("updated_at", now),
-                        new_rev,
-                        sync_status,
-                        conflict["entity_id"],
-                    ),
-                )
-            elif table_name == "subjects":
-                db.execute(
-                    "UPDATE local_subjects SET code=?, name=?, academic_year=?, "
-                    "archived=?, updated_at=?, revision=?, sync_status=? WHERE id=?",
-                    (
-                        chosen["code"],
-                        chosen["name"],
-                        chosen.get("academic_year"),
-                        int(bool(chosen.get("archived", False))),
-                        chosen.get("updated_at", now),
-                        new_rev,
-                        sync_status,
-                        conflict["entity_id"],
-                    ),
-                )
-            elif table_name == "assessments":
-                db.execute(
-                    "UPDATE local_assessments SET title=?, subject_ref=?, due_at=?, "
-                    "closed_at=?, archived=?, updated_at=?, revision=?, "
-                    "sync_status=? WHERE id=?",
-                    (
-                        chosen["title"],
-                        chosen.get("subject_ref"),
-                        chosen.get("due_at"),
-                        chosen.get("closed_at"),
-                        int(bool(chosen.get("archived", False))),
-                        chosen.get("updated_at", now),
-                        new_rev,
-                        sync_status,
-                        conflict["entity_id"],
-                    ),
-                )
-            elif table_name == "exam_assignments":
-                db.execute(
-                    "UPDATE local_exam_assignments SET withdrawn_at=?, "
-                    "withdrawal_reason=?, revision=?, sync_status=? WHERE id=?",
-                    (
-                        chosen.get("withdrawn_at"),
-                        chosen.get("withdrawal_reason"),
-                        new_rev,
-                        sync_status,
-                        conflict["entity_id"],
-                    ),
-                )
+            fields = [k for k in MUTABLE_FIELDS[table_name] if k in chosen]
+            fields += [
+                k
+                for k in ("updated_at",)
+                if k in chosen
+                and k
+                in {
+                    r["name"]
+                    for r in db.execute(f"PRAGMA table_info(local_{table_name})")
+                }
+            ]
+            data = {k: _sqlite_value(k, chosen[k]) for k in fields}
+            data.update(revision=new_rev, sync_status=sync_status)
+            db.execute(
+                f"UPDATE local_{table_name} SET "
+                + ",".join(f"{k}=?" for k in data)
+                + " WHERE id=?",
+                (*data.values(), conflict["entity_id"]),
+            )
+            self._remember_base(db, table_name, conflict["remote_data"])
 
             db.execute(
                 "UPDATE local_sync_conflicts SET status='resolved', "
@@ -752,24 +734,93 @@ class SyncStore:
             ).fetchone()
             return self._decode_conflict(dict(row))
 
+    def _resolve_grade_collision(self, conflict: dict, choice: str) -> dict:
+        """Keep both decisions and their audit snapshots; select one explicitly.
+
+        Only the unconfirmed local revision receives a new sequence number. Its
+        UUID, scores, feedback, reviewer, reason and timestamp remain unchanged.
+        The pre-reconciliation sequence remains in the retained conflict payload.
+        """
+        if choice not in ("local", "remote"):
+            raise ValueError(
+                "Choose local or remote, then append a teacher correction if needed."
+            )
+        local, remote = conflict["local_data"], conflict["remote_data"]
+        sid = remote["submission_ref"]
+        with self.write() as db:
+            current = db.execute(
+                "SELECT * FROM local_grading_revisions WHERE id=?", (local["id"],)
+            ).fetchone()
+            if current is None or current["sync_status"] != "pending":
+                raise ValueError(
+                    "Only an unconfirmed local grade can be reconciled automatically."
+                )
+            parent = db.execute(
+                "SELECT * FROM local_sync_conflicts "
+                "WHERE table_name='submissions' AND entity_id=? "
+                "AND status='open' AND conflict_type='grading_revision_collision'",
+                (sid,),
+            ).fetchone()
+            if parent is None:
+                raise ValueError(
+                    "Refresh synchronization to fetch the conflicting submission first."
+                )
+            remote_sub = json.loads(parent["remote_json"])
+            next_number = db.execute(
+                "SELECT MAX(revision_number)+1 FROM local_grading_revisions "
+                "WHERE submission_ref=?",
+                (sid,),
+            ).fetchone()[0]
+            db.execute(
+                "UPDATE local_grading_revisions SET revision_number=? WHERE id=?",
+                (next_number, local["id"]),
+            )
+            self._apply_remote_db(db, "grading_revisions", remote)
+            chosen = local if choice == "local" else remote
+            local_sub = db.execute(
+                "SELECT revision FROM local_submissions WHERE id=?", (sid,)
+            ).fetchone()
+            revision = max(int(local_sub[0]), int(remote_sub["revision"])) + 1
+            db.execute(
+                "UPDATE local_submissions SET active_grading_revision_ref=?,"
+                "grading_status=?,revision=?,sync_status='pending' WHERE id=?",
+                (
+                    chosen["id"],
+                    "final" if chosen.get("finalized_at") else "needs_review",
+                    revision,
+                    sid,
+                ),
+            )
+            self._remember_base(db, "submissions", remote_sub)
+            db.execute(
+                "UPDATE local_sync_conflicts SET status='resolved',"
+                "resolution_choice=?,resolved_at=? WHERE id IN (?,?)",
+                (choice, _now_iso(), conflict["id"], parent["id"]),
+            )
+            result = dict(
+                db.execute(
+                    "SELECT * FROM local_sync_conflicts WHERE id=?", (conflict["id"],)
+                ).fetchone()
+            )
+            return self._decode_conflict(result)
+
+
+def _sqlite_value(key: str, value: Any) -> Any:
+    if key.endswith("_json") and not isinstance(value, str):
+        return _json_dumps(value)
+    return int(value) if isinstance(value, bool) else value
+
 
 def _row_differs(
     table_name: str, local: dict[str, Any], remote: dict[str, Any]
 ) -> bool:
-    keys_by_table = {
-        "students": ("student_code", "name", "email", "archived"),
-        "classes": ("code", "name", "academic_year", "archived"),
-        "subjects": ("code", "name", "academic_year", "archived"),
-        "enrollments": ("student_ref", "class_ref", "left_at"),
-        "assessments": ("title", "subject_ref", "due_at", "closed_at", "archived"),
-        "exam_assignments": ("withdrawn_at", "withdrawal_reason", "max_points"),
-    }
-    for key in keys_by_table.get(table_name, ()):
-        lv = local.get(key)
-        rv = remote.get(key)
-        if key == "archived":
-            if bool(lv) != bool(rv):
-                return True
-        elif lv != rv:
+    for key in MUTABLE_FIELDS.get(table_name, ()):
+        lv, rv = local.get(key), remote.get(key)
+        if key.endswith("_at"):
+            lv = datetime.fromisoformat(lv.replace("Z", "+00:00")) if lv else None
+            rv = datetime.fromisoformat(rv.replace("Z", "+00:00")) if rv else None
+        if key in ("archived", "needs_review"):
+            lv, rv = bool(lv), bool(rv)
+        if lv != rv:
             return True
     return False

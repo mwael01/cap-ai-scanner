@@ -52,6 +52,17 @@ interface StudentsPageProps {
   onSelectSubmission: (submissionId: string) => void;
 }
 
+async function saveStudentVersion(payload: Record<string, unknown>, expectedRevision?: number) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  if (expectedRevision === undefined) {
+    await supabase.from('students').insert(payload).throwOnError();
+  } else {
+    const { error } = await supabase.from('students').update(payload).eq('id', String(payload.id))
+      .eq('revision', expectedRevision).select('id').single();
+    if (error) throw new Error('Student changed elsewhere. Refresh and review the latest record before saving.');
+  }
+}
+
 export function StudentsPage({
   dataset,
   lastSyncedAt,
@@ -181,18 +192,17 @@ export function StudentsPage({
         updated_at: now,
         revision: editingStudent ? editingStudent.revision + 1 : 1,
       };
-      const { error } = await supabase.from('students').upsert(payload);
-      if (error) throw error;
+      await saveStudentVersion(payload, editingStudent?.revision);
 
       if (!editingStudent && formClassId) {
-        await supabase.from('enrollments').upsert({
+        await supabase.from('enrollments').insert({
           id: newUuidHex(),
           student_ref: id,
           class_ref: formClassId,
           joined_at: now,
           left_at: null,
           revision: 1,
-        });
+        }).throwOnError();
       }
       setStudentModalOpen(false);
       onSelectStudentId(id);
@@ -216,10 +226,10 @@ export function StudentsPage({
           updated_at: new Date().toISOString(),
           revision: s.revision + 1,
         })
-        .eq('id', s.id);
+        .eq('id', s.id).eq('revision', s.revision).select('id').single();
       if (error) throw error;
       await onRefresh();
-    } finally {
+    } catch (err) { setStatusMsg(err instanceof Error ? err.message : 'Archive update failed'); } finally {
       setBusy(false);
     }
   };
@@ -236,7 +246,7 @@ export function StudentsPage({
       for (const r of validRows) {
         const prev = r.existingId ? existingById.get(r.existingId) : undefined;
         const id = prev ? prev.id : newUuidHex();
-        const { error } = await supabase.from('students').upsert({
+        await saveStudentVersion({
           id,
           student_code: r.student_code,
           name: r.name,
@@ -245,22 +255,21 @@ export function StudentsPage({
           created_at: prev ? prev.created_at : now,
           updated_at: now,
           revision: prev ? prev.revision + 1 : 1,
-        });
-        if (error) throw error;
+        }, prev?.revision);
 
         if (csvTargetClassId) {
           const alreadyEnrolled = activeEnrollments.some(
             (e) => e.student_ref === id && e.class_ref === csvTargetClassId,
           );
           if (!alreadyEnrolled) {
-            await supabase.from('enrollments').upsert({
+            await supabase.from('enrollments').insert({
               id: newUuidHex(),
               student_ref: id,
               class_ref: csvTargetClassId,
               joined_at: now,
               left_at: null,
               revision: 1,
-            });
+            }).throwOnError();
           }
         }
       }

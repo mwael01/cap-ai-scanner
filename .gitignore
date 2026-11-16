@@ -21,6 +21,7 @@ backend/data/outputs/
 # Node / Frontend
 node_modules/
 frontend/dist/
+.vercel/
 .DS_Store
 
 # Model weights (large binaries, unless explicitly tracked)

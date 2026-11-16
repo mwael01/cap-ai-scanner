@@ -32,7 +32,7 @@ function isPastDueOrClosed(assessment: Assessment | undefined, nowMs: number): b
 export function resolveSubmissionScore(
   sub: Submission,
   revisionById: Map<string, GradingRevision>,
-  revisionsBySub: Map<string, GradingRevision[]>,
+  _revisionsBySub: Map<string, GradingRevision[]>,
 ): {
   earnedPoints: number;
   maxPoints: number;
@@ -44,14 +44,8 @@ export function resolveSubmissionScore(
   if (sub.active_grading_revision_ref) {
     activeRev = revisionById.get(sub.active_grading_revision_ref);
   }
-  if (!activeRev) {
-    const revs = revisionsBySub.get(sub.id) ?? [];
-    if (revs.length > 0) {
-      activeRev = [...revs].sort((a, b) => b.revision_number - a.revision_number)[0];
-    }
-  }
-  if (activeRev) {
-    const isFinal = Boolean(activeRev.finalized_at) || sub.grading_status === 'final';
+  if (activeRev && activeRev.submission_ref === sub.id) {
+    const isFinal = Boolean(activeRev.finalized_at);
     return {
       earnedPoints: Number(activeRev.earned_points),
       maxPoints: Number(activeRev.max_points),
@@ -60,7 +54,7 @@ export function resolveSubmissionScore(
       gradedAt: activeRev.finalized_at ?? activeRev.created_at ?? sub.created_at,
     };
   }
-  const isFinal = sub.grading_status === 'final' && !sub.needs_review;
+  const isFinal = false; // No approved revision pointer: keep this submitted work pending.
   return {
     earnedPoints: Number(sub.objective_score),
     maxPoints: Number(sub.objective_max_score) || 1,
@@ -173,7 +167,12 @@ export function computeStudentProgress(
         sub: s,
         res: resolveSubmissionScore(s, revisionById, revisionsBySub),
       }));
-      const finalAttempt = resolvedSubs.find((x) => x.res.isFinal);
+      const requiredVersion = assessment.points_exam_id ? examMap.get(assessment.points_exam_id)?.version_number ?? 0 : 0;
+      const finalAttempt = resolvedSubs.find((entry) => {
+        if (!entry.res.isFinal || !entry.res.revisionId) return false;
+        const gradeExamId = revisionById.get(entry.res.revisionId)?.exam_id;
+        return (gradeExamId ? examMap.get(gradeExamId)?.version_number ?? 0 : 0) >= requiredVersion;
+      });
       if (finalAttempt) {
         const { sub, res } = finalAttempt;
         const maxPts = assignment.max_points || res.maxPoints;
@@ -220,6 +219,15 @@ export function computeStudentProgress(
       continue;
     }
 
+    if (dataset.paper_attempts?.some((attempt) => attempt.assignment_ref === assignment.id && !attempt.submission_ref)) {
+      counts.pending += 1;
+      rows.push({ assessment_id: assessmentId, assignment_id: assignment.id, title: assessment.title,
+        subject_ref: assessment.subject_ref, subject_name: subject?.name ?? null,
+        due_at: assessment.due_at, closed_at: assessment.closed_at, status: 'pending',
+        earned_points: null, max_points: assignment.max_points, percentage: null,
+        submission_id: null, grading_revision_id: null, graded_at: null });
+      continue;
+    }
     if (isPastDueOrClosed(assessment, nowMs)) {
       counts.missing += 1;
       possiblePoints += assignment.max_points;
@@ -360,7 +368,7 @@ export function computeClassAnalytics(
     if (!row) continue;
 
     const sub = row.submission_id ? subById.get(row.submission_id) : undefined;
-    const timings = (sub?.report_json?.timings as Record<string, unknown> | undefined) ?? undefined;
+    const timings = (sub?.report_json?.timings as Record<string, unknown> | undefined) ?? sub?.report_json;
     const latencyMs = typeof timings?.total_ms === 'number' ? timings.total_ms : null;
 
     cohort.push({

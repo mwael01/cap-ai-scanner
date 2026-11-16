@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DashboardDataset, EndpointSettings } from '@/types/domain';
 
 const ENV_SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? '';
@@ -64,81 +64,47 @@ export const EMPTY_DATASET: DashboardDataset = {
 
 export async function fetchDashboardDataset(): Promise<DashboardDataset> {
   if (!supabase) return EMPTY_DATASET;
-
-  const [
-    studentsRes,
-    classesRes,
-    subjectsRes,
-    enrollmentsRes,
-    assessmentsRes,
-    examsRes,
-    assignmentsRes,
-    assignClassesRes,
-    submissionsRes,
-    revisionsRes,
-    answersRes,
-    imagesRes,
-    linkEventsRes,
-  ] = await Promise.all([
-    supabase.from('students').select('*').order('student_code'),
-    supabase.from('classes').select('*').order('code'),
-    supabase.from('subjects').select('*').order('code'),
-    supabase.from('enrollments').select('*'),
-    supabase.from('assessments').select('*').order('created_at', { ascending: false }),
-    supabase.from('exams').select('*').order('created_at', { ascending: false }),
-    supabase.from('exam_assignments').select('*'),
-    supabase.from('exam_assignment_classes').select('*'),
-    supabase.from('submissions').select('*').order('created_at', { ascending: false }),
-    supabase.from('grading_revisions').select('*').order('revision_number', { ascending: false }),
-    supabase.from('submission_answers').select('*'),
-    supabase.from('submission_images').select('*'),
-    supabase.from('student_link_events').select('*').order('created_at', { ascending: false }),
-  ]);
-
-  const errors = [
-    studentsRes.error,
-    classesRes.error,
-    subjectsRes.error,
-    enrollmentsRes.error,
-    assessmentsRes.error,
-    examsRes.error,
-    assignmentsRes.error,
-    assignClassesRes.error,
-    submissionsRes.error,
-    revisionsRes.error,
-    answersRes.error,
-    imagesRes.error,
-    linkEventsRes.error,
-  ].filter(Boolean);
-
-  if (errors.length > 0) {
-    throw new Error(errors.map((e) => e!.message).join('; '));
-  }
-
-  return {
-    students: studentsRes.data ?? [],
-    classes: classesRes.data ?? [],
-    subjects: subjectsRes.data ?? [],
-    enrollments: enrollmentsRes.data ?? [],
-    assessments: assessmentsRes.data ?? [],
-    exams: examsRes.data ?? [],
-    exam_assignments: assignmentsRes.data ?? [],
-    exam_assignment_classes: assignClassesRes.data ?? [],
-    submissions: submissionsRes.data ?? [],
-    grading_revisions: revisionsRes.data ?? [],
-    submission_answers: answersRes.data ?? [],
-    submission_images: imagesRes.data ?? [],
-    student_link_events: linkEventsRes.data ?? [],
-  };
+  const entries = await Promise.all(Object.keys(EMPTY_DATASET).map(async (table) => {
+    const rows: unknown[] = [];
+    const order = table === 'exam_assignment_classes' ? ['assignment_ref', 'class_ref']
+      : table === 'submission_answers' ? ['submission_id', 'question_id']
+      : table === 'submission_images' ? ['submission_id', 'name'] : ['id'];
+    for (;;) {
+      let query = supabase!.from(table).select('*');
+      for (const column of order) query = query.order(column);
+      const { data, error } = await query.range(rows.length, rows.length + 499);
+      if (error) throw new Error(`${table}: ${error.message}`);
+      rows.push(...(data ?? []));
+      if (!data || data.length < 500) break;
+    }
+    return [table, rows];
+  }));
+  const dataset = Object.fromEntries(entries) as DashboardDataset;
+  dataset.students.sort((a, b) => a.student_code.localeCompare(b.student_code));
+  dataset.classes.sort((a, b) => a.code.localeCompare(b.code));
+  dataset.subjects.sort((a, b) => a.code.localeCompare(b.code));
+  dataset.assessments.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  dataset.exams.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  dataset.submissions.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // The scanner publishes incomplete packet metadata without creating fake grades.
+  try {
+    const prefix = `remote/${import.meta.env.VITE_SCANNER_ID || 'cap-scanner'}`;
+    const { data } = await supabase.storage.from(ENV_SUPABASE_BUCKET).download(`${prefix}/status.json`);
+    if (data) dataset.paper_attempts = JSON.parse(await data.text()).paper_attempts ?? [];
+  } catch { /* Saved cloud grades remain usable when the scanner has never connected. */ }
+  return dataset;
 }
 
 export function useDashboardData() {
   const [dataset, setDataset] = useState<DashboardDataset>(EMPTY_DATASET);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>(new Date().toISOString());
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const inFlight = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -149,6 +115,7 @@ export function useDashboardData() {
       setError(err instanceof Error ? err.message : 'Failed to load Supabase data');
     } finally {
       setLoading(false);
+      inFlight.current = false;
     }
   }, []);
 
@@ -156,23 +123,16 @@ export function useDashboardData() {
     void refresh();
     if (!supabase) return undefined;
 
-    const channel = supabase
-      .channel('dashboard-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => {
-        void refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'grading_revisions' }, () => {
-        void refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, () => {
-        void refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assessments' }, () => {
-        void refresh();
-      })
-      .subscribe();
-
+    let debounce: ReturnType<typeof setTimeout>;
+    const channel = supabase.channel('dashboard-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public' }, () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => void refresh(), 500);
+      }).subscribe();
+    // Polling also works when the cloud Realtime publication isn't configured.
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15_000);
     return () => {
+      clearTimeout(debounce); clearInterval(timer);
       void supabase.removeChannel(channel);
     };
   }, [refresh]);

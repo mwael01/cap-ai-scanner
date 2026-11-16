@@ -53,6 +53,13 @@ class PaperStore:
             item["received_pages"] = (
                 sorted(int(n) for n in numbers.split(",")) if numbers else []
             )
+            item["page_images"] = {
+                str(page): (
+                    f"papers/scans/{item['exam_id']}/{item['id']}/"
+                    f"page{page}/annotated.jpg"
+                )
+                for page in item["received_pages"]
+            }
             items.append(item)
         return items
 

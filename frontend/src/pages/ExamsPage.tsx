@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { supabase } from '@/lib/supabase';
+import { PaperWorkspace } from '@/components/PaperWorkspace';
 import { formatDateTime, newUuidHex } from '@/lib/utils';
 import type { DashboardDataset, EndpointSettings } from '@/types/domain';
 
@@ -96,7 +97,7 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
         updated_at: now,
         revision: 1,
         points_exam_id: null,
-      });
+      }).throwOnError();
 
       const answerKey = {
         ...mcqKeys,
@@ -123,12 +124,12 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
         assessment_ref: assessmentId,
         version_number: 1,
         active_questions_json: Object.keys({ ...mcqKeys, ...tfKeys }),
-      });
+      }).throwOnError();
 
       await supabase
         .from('assessments')
         .update({ points_exam_id: examId, updated_at: now, revision: 2 })
-        .eq('id', assessmentId);
+        .eq('id', assessmentId).eq('revision', 1).select('id').single().throwOnError();
 
       setSelectedAssessmentId(assessmentId);
       setNewTitle('');
@@ -169,11 +170,11 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
           withdrawal_reason: null,
           origin: 'class',
           revision: 1,
-        });
+        }).throwOnError();
         await supabase.from('exam_assignment_classes').insert({
           assignment_ref: assignId,
           class_ref: assignClassId,
-        });
+        }).throwOnError();
         created += 1;
       }
       setMessage(`Assigned ${created} new student(s) from selected class.`);
@@ -197,7 +198,7 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
           updated_at: now,
           revision: activeAssessment.revision + 1,
         })
-        .eq('id', activeAssessment.id);
+        .eq('id', activeAssessment.id).eq('revision', activeAssessment.revision).select('id').single().throwOnError();
       await onRefresh();
     } finally {
       setBusy(false);
@@ -237,7 +238,7 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
         assessment_ref: activeAssessment.id,
         version_number: nextVer,
         active_questions_json: Object.keys({ ...mcqKeys, ...tfKeys }),
-      });
+      }).throwOnError();
 
       let regraded = 0;
       if (endpoints.backendUrl) {
@@ -269,29 +270,8 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Printable exam papers</CardTitle>
-          <CardDescription>
-            Prepare real questions, download personalized multi-page A4 PDFs, and grade bubble
-            answers on your scanner. Every page includes student and exam identification.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {endpoints.edgeUrl ? (
-            <a className="font-medium text-indigo-700 underline" href={`${endpoints.edgeUrl.replace(/\/+$/, '')}/exam-papers`} target="_blank" rel="noreferrer">
-              Open exam preparation &amp; PDF downloads
-            </a>
-          ) : (
-            <p className="text-sm text-slate-600">Set the Edge URL in dashboard settings to prepare exam papers.</p>
-          )}
-          <p className="mt-2 text-xs text-slate-500">
-            Opens your scanner workspace. This browser must be able to reach the configured
-            scanner; preparation uses its saved exams and roster. Completed grades can sync when
-            cloud synchronization is configured on the scanner.
-          </p>
-        </CardContent>
-      </Card>
+      <div id="paper-workspace"><PaperWorkspace dataset={dataset} onRefresh={onRefresh} /></div>
+      {endpoints.edgeUrl && <a className="block text-sm text-indigo-700 underline" href={`${endpoints.edgeUrl.replace(/\/+$/, '')}/exam-papers`} target="_blank" rel="noreferrer">Open direct scanner workspace</a>}
       {message && (
         <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs text-indigo-800">
           {message}
@@ -382,7 +362,7 @@ export function ExamsPage({ dataset, endpoints, onRefresh }: ExamsPageProps) {
                       <Lock className="h-3.5 w-3.5" />
                       {activeAssessment.closed_at ? 'Reopen' : 'Close Exam'}
                     </Button>
-                    <Button variant="outline" size="sm" disabled={!endpoints.edgeUrl} onClick={() => window.open(`${endpoints.edgeUrl.replace(/\/+$/, '')}/exam-papers`, '_blank', 'noopener,noreferrer')}>
+                    <Button variant="outline" size="sm" onClick={() => document.getElementById("paper-workspace")?.scrollIntoView({ behavior: "smooth" })}>
                       <Printer className="h-3.5 w-3.5" /> Prepare Exam PDF
                     </Button>
                     <Button size="sm" onClick={() => void handleSaveNewVersionAndRegrade()} disabled={busy}>

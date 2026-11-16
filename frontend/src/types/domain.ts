@@ -146,6 +146,7 @@ export interface StudentLinkEvent {
 }
 
 export interface DashboardDataset {
+  paper_attempts?: { id: string; student_ref: string; assignment_ref: string; captured_at: string; submission_ref: string | null }[];
   students: Student[];
   classes: SchoolClass[];
   subjects: Subject[];

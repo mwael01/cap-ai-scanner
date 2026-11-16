@@ -83,8 +83,8 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={hasSupabaseConfig ? 'success' : 'danger'}>
-              {hasSupabaseConfig ? 'Supabase Connected' : 'Missing VITE_SUPABASE_URL'}
+            <Badge variant={error ? 'danger' : loading ? 'warning' : hasSupabaseConfig ? 'success' : 'danger'}>
+              {error ? 'Cloud connection error' : loading ? 'Refreshing cloud data' : hasSupabaseConfig ? 'Supabase Connected' : 'Missing VITE_SUPABASE_URL'}
             </Badge>
             <Button
               size="sm"
@@ -187,14 +187,13 @@ export function App() {
           <DialogHeader>
             <DialogTitle>Live Hardware &amp; AI Service Connections</DialogTitle>
             <DialogDescription>
-              Optional runtime URLs stored locally in your browser for live Pi scanning and Heavy AI
-              regrading.
+              The Pi relay uses Supabase automatically for PDFs and scans. These optional direct URLs are stored in this browser.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
               <label className="text-xs font-medium text-slate-700">
-                Raspberry Pi Edge URL (e.g. http://192.168.1.50:8001)
+                Optional direct Pi URL (HTTPS required from the online dashboard)
               </label>
               <Input
                 value={draftEdgeUrl}

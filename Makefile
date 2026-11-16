@@ -161,3 +161,9 @@ training-test:
 training-package:
 	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.build_notebooks
 	cd notebooks && $(UV) run --locked --no-sync python -m cap_training.package
+
+
+.PHONY: edge-test-cloud-sync
+edge-test-cloud-sync:
+	cd edge && $(UV) run --locked --no-sync python -m unittest discover -s tests -p test_sync.py -v
+	cd edge && $(UV) run --locked --no-sync python -m unittest discover -s tests -p test_cloud_bridge.py -v
