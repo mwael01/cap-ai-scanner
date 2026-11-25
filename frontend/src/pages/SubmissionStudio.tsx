@@ -27,7 +27,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { resolveSubmissionScore } from '@/lib/progress';
 import { getStoragePublicUrl, supabase } from '@/lib/supabase';
 import { formatDateTime, newUuidHex } from '@/lib/utils';
-import type { DashboardDataset, EndpointSettings, GradingRevision } from '@/types/domain';
+import type { SubmissionAnswer, DashboardDataset, EndpointSettings, GradingRevision } from '@/types/domain';
 
 interface SubmissionStudioProps {
   dataset: DashboardDataset;
@@ -102,7 +102,7 @@ export function SubmissionStudio({
     [activeSub, dataset.submission_images],
   );
 
-  const subAnswers = useMemo(
+  const originalAnswers = useMemo(
     () =>
       activeSub
         ? dataset.submission_answers
@@ -111,6 +111,21 @@ export function SubmissionStudio({
         : [],
     [activeSub, dataset.submission_answers],
   );
+
+  const approved = activeSub?.active_grading_revision_ref ? revisionById.get(activeSub.active_grading_revision_ref) : undefined;
+  const approvedAnswers = Array.isArray(approved?.answers_json)
+    ? approved.answers_json as (Partial<SubmissionAnswer> & Record<string, unknown>)[] : [];
+  const subAnswers = originalAnswers.map<SubmissionAnswer>((original) => {
+    const answer = approvedAnswers.find((item) => item?.question_id === original.question_id);
+    if (!answer) return original;
+    return {
+      ...original,
+      status: answer.status ?? 'reviewed',
+      awarded_points: answer.awarded_points ?? original.awarded_points,
+      max_points: answer.max_points ?? original.max_points,
+      result_json: { ...original.result_json, ...answer },
+    };
+  });
 
   const subRevisions = useMemo(
     () =>
@@ -152,7 +167,13 @@ export function SubmissionStudio({
   });
 
   useEffect(() => () => { if (uploadedPreviewUrl) URL.revokeObjectURL(uploadedPreviewUrl); }, [uploadedPreviewUrl]);
-  const chosenExam = captureExamId || activeSub?.exam_id || dataset.exams[0]?.id || '';
+  const scannableExams = dataset.exams.filter((exam) => exam.template_id !== 'stem-a4-v1' &&
+    (exam.template_id !== 'a4-packet-v1' || !dataset.exams.some((other) =>
+      other.template_id === exam.template_id && other.assessment_ref === exam.assessment_ref &&
+      other.version_number > exam.version_number)));
+  const chosenExam = scannableExams.find((exam) => exam.id === captureExamId)?.id
+    || scannableExams.find((exam) => exam.id === activeSub?.exam_id)?.id
+    || scannableExams[0]?.id || '';
   const handleScanFromPi = async (upload = false) => {
     if (!chosenExam) { setStatusMsg('Choose an exam before scanning.'); return; }
     setBusy(true); setStatusMsg('Waiting for the Pi through Supabase…');
@@ -305,7 +326,7 @@ export function SubmissionStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Select aria-label="Exam to scan" className="w-52" value={chosenExam} onChange={(event) => setCaptureExamId(event.target.value)}><option value="">Choose an exam</option>{dataset.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</Select>
+          <Select aria-label="Exam to scan" className="w-52" value={chosenExam} onChange={(event) => setCaptureExamId(event.target.value)}><option value="">Choose an exam</option>{scannableExams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</Select>
           {uploadedFile && <Button size="sm" disabled={busy} onClick={() => void handleScanFromPi(true)}>Grade uploaded JPEG</Button>}
           <Button size="sm" onClick={() => void handleScanFromPi()} disabled={busy}>
             <Camera className="h-4 w-4" /> Scan from Raspberry Pi
@@ -352,7 +373,7 @@ export function SubmissionStudio({
                       setImageMode(mode);
                     }}
                   >
-                    {mode === 'annotated' ? 'AI Overlay' : mode === 'warped' ? 'Warped A4' : 'Raw'}
+                    {mode === 'annotated' ? 'Original scan overlay' : mode === 'warped' ? 'Warped A4' : 'Raw'}
                   </Button>
                 ))}
               </div>
@@ -507,6 +528,9 @@ export function SubmissionStudio({
                           {ans.awarded_points}/{ans.max_points} pts ({ans.status})
                         </Badge>
                       </div>
+                      {typeof ans.result_json?.feedback === 'string' && (
+                        <p className="mt-1 text-slate-600">{ans.result_json.feedback}</p>
+                      )}
                       {typeof ans.result_json?.transcription === 'string' && (
                         <p className="mt-1 text-slate-600">
                           OCR: &ldquo;{ans.result_json.transcription}&rdquo;

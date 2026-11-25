@@ -82,6 +82,32 @@ class BridgeTests(unittest.TestCase):
             )
         self.assertEqual(self.result(uid), first)
 
+    def test_key_correction_syncs_new_version_and_replays_once(self):
+        first = self.queue()
+        self.bridge.tick()
+        exam_id = self.result(first)["data"]["id"]
+        uid = self.queue(
+            uid="c" * 32,
+            operation="change_paper_key",
+            payload={
+                "exam_id": exam_id,
+                "answer_key": {"q1": "F"},
+                "reason": "Corrected the key",
+            },
+        )
+        self.bridge.tick()
+        response = self.result(uid)
+        self.assertTrue(response["ok"], response)
+        self.assertTrue(response["data"]["cloud_synced"])
+        exam = response["data"]["exam"]
+        self.assertEqual(exam["version_number"], 2)
+        self.bridge.tick()
+        self.assertEqual(self.result(uid), response)
+        with self.store.connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM local_exams").fetchone()[0], 2
+            )
+
     def test_expired_capture_is_rejected_without_execution(self):
         uid = self.queue(
             operation="capture", payload={"exam_id": "b" * 32}, expired=True

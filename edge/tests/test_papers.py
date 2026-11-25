@@ -138,6 +138,50 @@ class PaperTests(unittest.TestCase):
         )
         self.assertEqual(len(self.store.list_submissions(100, None, None)["items"]), 2)
 
+    def test_key_correction_regrades_saved_marks_and_requires_fresh_copy(self):
+        for page in (1, 2):
+            response = self.upload(self.frame(page))
+            self.assertEqual(response.status_code, 200, response.text)
+        partial = uuid4().hex
+        response = self.upload(self.frame(1, student=self.other, attempt=partial))
+        self.assertEqual(response.status_code, 200, response.text)
+        old_report = self.store.get_submission(self.attempt)
+        old_image = self.store.image(self.attempt, "page1_raw")
+        key = dict(self.exam["answer_key"])
+        question = self.template.questions[0]
+        key[question.id] = next(
+            option.label
+            for option in question.options
+            if option.label != key[question.id]
+        )
+        endpoint = f"/papers/local/{self.exam['id']}/answer-key"
+        body = {"answer_key": key, "reason": "Corrected expected answer"}
+        response = self.client.post(endpoint, json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        result = response.json()
+        self.assertEqual(result["regraded"], 1)
+        self.assertEqual(self.client.post(endpoint, json=body).status_code, 409)
+        state = self.store.submission_state(self.attempt)
+        grade = state["grading_revisions"][-1]
+        self.assertEqual(grade["earned_points"], 8 - question.points)
+        self.assertEqual(grade["exam_id"], result["exam"]["id"])
+        self.assertEqual(self.store.get_submission(self.attempt), old_report)
+        self.assertEqual(self.store.image(self.attempt, "page1_raw"), old_image)
+        self.assertEqual(self.upload(self.frame(2, attempt=partial)).status_code, 409)
+        attempt = next(a for a in self.store.paper_attempts() if a["id"] == partial)
+        self.assertTrue(attempt["superseded"])
+        self.assertEqual(attempt["received_pages"], [1])
+        fresh = uuid4().hex
+        exam_id = result["exam"]["id"]
+        for page in (1, 2):
+            response = self.upload(
+                self.frame(page, attempt=fresh, exam=exam_id), exam=exam_id
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["grading"]["objective_score"], 8 - question.points
+        )
+
     def test_wrong_exam_missing_qr_and_unknown_student_are_rejected(self):
         for frame in (
             self.frame(1, exam=uuid4().hex),

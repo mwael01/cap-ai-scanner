@@ -445,6 +445,9 @@ SELECT jpeg, sha256 FROM local_images WHERE submission_id=? AND name=?
             if exam is None:
                 raise UnknownExamError("Saved exam does not exist")
             template = Template.model_validate(exam["template"])
+            if template.packet:
+                with self.connection() as db:
+                    self.require_current_paper(db, exam)
             return template, resolve_key(template, exam["answer_key"]), exam
         template = load_template(request.template_id)
         key = resolve_key(template, request.answer_key)

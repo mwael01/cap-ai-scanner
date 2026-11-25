@@ -140,9 +140,13 @@ def grade_sheet(
     identity = read_identity(warped, template)
     paper = identity.get("paper")
     if template.packet:
+        if paper is not None and paper["exam_id"] != expected_exam_id:
+            raise AlignmentError(
+                "This copy does not match the selected exam version. "
+                "Select the correct exam or download a fresh PDF."
+            )
         if (
             paper is None
-            or paper["exam_id"] != expected_exam_id
             or paper["page_count"] != template.page_count
             or not 1 <= paper["page"] <= template.page_count
         ):

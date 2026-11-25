@@ -77,7 +77,14 @@ export function PaperWorkspace({
     | { objective_score?: number; objective_max_score?: number; needs_review?: boolean }
     | undefined;
   const resultStudent = dataset.students.find((student) => student.id === scanResult?.student_ref);
+  const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState('');
+  const [subject, setSubject] = useState('');
+  const [dueAt, setDueAt] = useState('');
   const papers = dataset.exams.filter((exam) => exam.template_id === 'a4-packet-v1');
+  const currentPapers = papers.filter((exam) => !papers.some(
+    (other) => other.assessment_ref === exam.assessment_ref && other.version_number > exam.version_number,
+  ));
   const online = scannerIsOnline(status);
   useEffect(() => {
     let alive = true;
@@ -104,7 +111,11 @@ export function PaperWorkspace({
       clearInterval(timer);
     };
   }, []);
-  const selectedExam = papers.find((exam) => exam.id === examId)?.id || papers[0]?.id || '';
+  const selectedExam = papers.find((exam) => exam.id === examId)?.id || currentPapers[0]?.id || '';
+  const currentPaper = currentPapers.find((exam) => exam.id === selectedExam);
+  const historical = Boolean(selectedExam && !currentPaper);
+  const questions = (currentPaper?.template_json.questions || []) as { id: string; prompt: string; options: { label: string; text: string }[] }[];
+  const answerKey = { ...currentPaper?.answer_key_json, ...keyDraft };
   useEffect(() => {
     let alive = true;
     setPdfs([]);
@@ -281,7 +292,8 @@ export function PaperWorkspace({
               void action(async () => {
                 const paper = await requestScanner<{ id: string }>(
                   'prepare_paper',
-                  JSON.parse(definition),
+                  { ...JSON.parse(definition), subject_ref: subject || null,
+                    due_at: dueAt ? new Date(dueAt).toISOString() : null },
                   undefined,
                   setLastJob,
                 );
@@ -292,7 +304,33 @@ export function PaperWorkspace({
           >
             Prepare paper
           </Button>
+          <Select aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)}>
+            <option value="">No subject</option>
+            {dataset.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+          <Input aria-label="Due date" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
         </details>
+        {currentPaper && (
+          <details>
+            <summary>Correct answer key</summary>
+            {questions.map((q) => <label className="block" key={q.id}>
+              {q.prompt}
+              <Select value={String(answerKey[q.id] ?? '')} onChange={(e) => setKeyDraft({ ...keyDraft, [q.id]: e.target.value })}>
+                {q.options.map((o) => <option key={o.label} value={o.label}>{o.label} · {o.text}</option>)}
+              </Select>
+            </label>)}
+            <Input aria-label="Correction reason" placeholder="Reason for correction" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button disabled={busy || !online || !reason.trim() || !Object.keys(keyDraft).length} onClick={() => void action(async () => {
+              const result = await requestScanner<{ exam: { id: string }; regraded: number; review_required: number; skipped: number; cloud_synced: boolean }>(
+                'change_paper_key', { exam_id: selectedExam, answer_key: answerKey, reason }, undefined, setLastJob,
+              );
+              setExamId(result.exam.id);
+              setKeyDraft({});
+              setReason('');
+              setMessage(`Regraded ${result.regraded}. Needs review ${result.review_required}. Skipped ${result.skipped}. ${result.cloud_synced ? 'Synchronized.' : 'Saved on Pi. Sync pending.'} Download a fresh PDF.`);
+            })}>Save corrected key and regrade</Button>
+          </details>
+        )}
         <div className="grid gap-3 md:grid-cols-2">
           <label className="space-y-1 text-sm">
             Saved paper
@@ -301,13 +339,15 @@ export function PaperWorkspace({
               value={selectedExam}
               onChange={(event) => {
                 setExamId(event.target.value);
+                setKeyDraft({});
+                setReason('');
                 setScanResult(null);
               }}
             >
               <option value="">Choose a paper</option>
               {papers.map((exam) => (
                 <option key={exam.id} value={exam.id}>
-                  {exam.title}
+                  {exam.title} · v{exam.version_number}{currentPapers.includes(exam) ? '' : ' (history)'}
                 </option>
               ))}
             </Select>
@@ -334,7 +374,7 @@ export function PaperWorkspace({
           </label>
         </div>
         <Button
-          disabled={busy || !online || !selectedExam || !students.length}
+          disabled={busy || !online || historical || !selectedExam || !students.length}
           onClick={() =>
             void action(async () => {
               const result = await requestScanner<{ storage_path: string; pages: number }>(
@@ -384,7 +424,7 @@ export function PaperWorkspace({
           </label>
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={busy || !online || !selectedExam || !file}
+              disabled={busy || !online || historical || !selectedExam || !file}
               onClick={() =>
                 void action(async () => {
                   const result = await requestScanner(
@@ -406,7 +446,7 @@ export function PaperWorkspace({
             </Button>
             <Button
               variant="outline"
-              disabled={busy || !online || !selectedExam || status?.camera_available === false}
+              disabled={busy || !online || historical || !selectedExam || status?.camera_available === false}
               onClick={() =>
                 void action(async () => {
                   const result = await requestScanner(
@@ -477,12 +517,12 @@ export function PaperWorkspace({
           <div className="space-y-1 text-sm">
             <p className="font-medium">Page collection on scanner</p>
             {status.paper_attempts
-              .filter((attempt) => attempt.exam_id === selectedExam)
+              .filter((attempt) => attempt.exam_id === selectedExam || (attempt.superseded && !attempt.submission_ref))
               .map((attempt) => (
                 <p key={attempt.id}>
                   {attempt.student_code} · {attempt.name}: {attempt.received_pages.length}/
                   {attempt.page_count} pages ·{' '}
-                  {attempt.submission_ref ? 'Complete' : 'Pending pages'}{' '}
+                  {attempt.submission_ref ? 'Complete' : attempt.superseded ? 'Fresh copy required' : 'Pending pages'}{' '}
                   {Object.entries(attempt.page_images || {}).map(([page, path]) => (
                     <a
                       className="ml-2 text-indigo-700 underline"

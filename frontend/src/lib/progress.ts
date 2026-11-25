@@ -138,7 +138,7 @@ export function computeStudentProgress(
 
     const subject = assessment.subject_ref ? subjectMap.get(assessment.subject_ref) : undefined;
     const subs = [...(subsByAssessment.get(assessmentId) ?? [])].sort((a, b) =>
-      b.created_at.localeCompare(a.created_at),
+      b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
     );
 
     if (assignment.withdrawn_at) {
@@ -175,7 +175,7 @@ export function computeStudentProgress(
       });
       if (finalAttempt) {
         const { sub, res } = finalAttempt;
-        const maxPts = assignment.max_points || res.maxPoints;
+        const maxPts = res.maxPoints;
         const pct = maxPts > 0 ? (res.earnedPoints / maxPts) * 100 : 0;
         counts.graded += 1;
         earnedPoints += res.earnedPoints;

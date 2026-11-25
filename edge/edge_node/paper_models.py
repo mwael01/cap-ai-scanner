@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from edge_node.layout import Box, Option, Question, Schema, Template, load_template
+from edge_node.student_models import Reason, Ref, timestamp
 
 
 class PaperQuestion(Schema):
@@ -43,16 +44,24 @@ class PaperCreate(Schema):
         max_length=200,
     )
     questions: list[PaperQuestion] = Field(min_length=1, max_length=100)
+    subject_ref: Ref | None = None
+    due_at: str | None = None
     questions_per_page: int = Field(default=4, ge=1, le=4)
 
     @model_validator(mode="after")
     def valid_title(self) -> "PaperCreate":
         self.title = self.title.strip()
+        self.due_at = timestamp(self.due_at)
         if not self.title:
             raise ValueError("Title cannot be blank")
         if ceil(len(self.questions) / self.questions_per_page) > 25:
             raise ValueError("Use at most 25 pages per exam")
         return self
+
+
+class PaperKeyChange(Schema):
+    answer_key: dict[str, str] = Field(min_length=1, max_length=100)
+    reason: Reason
 
 
 class PaperExport(Schema):

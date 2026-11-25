@@ -6,8 +6,13 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
-from edge_node.layout import Template
-from edge_node.paper_models import PaperCreate, PaperExport, paper_template
+from edge_node.layout import CreateExamRequest, Template
+from edge_node.paper_models import (
+    PaperCreate,
+    PaperExport,
+    PaperKeyChange,
+    paper_template,
+)
 from edge_node.paper_render import paper_pdf, render_paper
 from edge_node.student_models import StudentError
 
@@ -20,10 +25,13 @@ def papers(request: Request) -> dict:
     store = request.app.state.store
     with store.connection() as db:
         rows = db.execute(
-            "SELECT id,title,created_at FROM local_exams "
-            "WHERE template_id='a4-packet-v1' ORDER BY created_at DESC LIMIT 100"
+            "SELECT * FROM local_exams e WHERE template_id='a4-packet-v1' "
+            "AND NOT EXISTS(SELECT 1 FROM local_exams n "
+            "WHERE n.assessment_ref=e.assessment_ref "
+            "AND n.template_id=e.template_id AND n.version_number>e.version_number) "
+            "ORDER BY created_at DESC LIMIT 100"
         ).fetchall()
-    return {"items": [dict(row) for row in rows]}
+    return {"items": [store._exam(row) for row in rows]}
 
 
 @paper_router.get("/exam-papers")
@@ -47,7 +55,21 @@ def create_paper(request: Request, body: PaperCreate) -> dict:
     fixture = {"id": "0" * 32, "name": "Layout validation", "student_code": "TEST"}
     for page in range(1, template.page_count + 1):
         render_paper(template, "0" * 32, fixture, "0" * 32, page)
-    return request.app.state.store.create_exam(template, key, body.title)
+    options = CreateExamRequest(
+        title=body.title,
+        template_id="a4-student-v1",
+        answer_key=key,
+        subject_ref=body.subject_ref,
+        due_at=body.due_at,
+    )
+    return request.app.state.store.create_exam(template, key, body.title, options)
+
+
+@paper_router.post("/papers/local/{exam_id}/answer-key", status_code=201)
+def change_key(request: Request, exam_id: str, body: PaperKeyChange) -> dict:
+    return request.app.state.store.change_paper_key(
+        exam_id, body.answer_key, body.reason
+    )
 
 
 @paper_router.post("/papers/local/{exam_id}/pdf")
@@ -59,6 +81,8 @@ def export_paper(request: Request, exam_id: str, body: PaperExport) -> Response:
     template = Template.model_validate(exam["template"])
     if not template.packet:
         raise StudentError("Prepare an exam paper before exporting its PDF")
+    with store.connection() as db:
+        store.require_current_paper(db, exam)
     if len(body.student_refs) * template.page_count > 50:
         raise StudentError("Download at most 50 pages per batch; select fewer students")
     students = [store.student(ref, active=True) for ref in body.student_refs]

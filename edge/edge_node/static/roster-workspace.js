@@ -243,6 +243,9 @@ export function initRosterWorkspace({ request, action, notice }) {
     const activeRev = (state.grading_revisions || []).find(
       (r) => r.id === state.active_grading_revision_ref,
     );
+    if (activeRev) {
+      $("review-meta").textContent += ` · Selected score ${activeRev.earned_points}/${activeRev.max_points}`;
+    }
     const answers = activeRev?.answers || [];
     for (const ans of answers) {
       const lbl = document.createElement("label");
@@ -255,6 +258,7 @@ export function initRosterWorkspace({ request, action, notice }) {
       inp.value = String(ans.awarded_points);
       inp.dataset.qid = ans.question_id;
       lbl.append(inp);
+      if (ans.feedback) lbl.append(document.createTextNode(` · ${ans.feedback}`));
       container.append(lbl);
     }
     $("review-history-log").textContent = JSON.stringify(

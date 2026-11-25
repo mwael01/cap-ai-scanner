@@ -30,6 +30,7 @@ class RemoteRequest(BaseModel):
     operation: Literal[
         "prepare_paper",
         "export_pdf",
+        "change_paper_key",
         "upload_scan",
         "capture",
         "paper_attempts",
@@ -245,6 +246,11 @@ class CloudBridge:
                 response = self.local.post(
                     f"/papers/local/{exam_id}/pdf",
                     json={"student_refs": payload.get("student_refs", [])},
+                )
+            elif op == "change_paper_key":
+                response = self.local.post(
+                    f"/papers/local/{exam_id}/answer-key",
+                    json={k: v for k, v in payload.items() if k != "exam_id"},
                 )
             elif op == "upload_scan":
                 # The object path is derived from this request, not a supplied URL.

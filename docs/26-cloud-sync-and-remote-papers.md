@@ -153,3 +153,17 @@ personalized paper workspace for the verified objective-paper flow. Remote live
 video/calibration access needs a direct reachable HTTPS endpoint if required.
 Physical calibration, real-paper accuracy and timing evidence follow these
 technical integrations; they are not certified by cloud connectivity.
+
+## Objective answer-key corrections
+
+Open **Correct answer key** in either paper workspace, change the expected
+answers, and enter a reason. The scanner creates a new immutable paper version
+and recalculates completed automated grades from their original detected marks.
+It retains teacher revisions, review flags, capture reports, and image bytes.
+Regrading creates no new submission. Download fresh PDFs from the current
+version before accepting further scans. Collected pages from superseded copies
+remain visible, and old cloud PDFs stay available in the paper history.
+
+The local endpoint is `POST /papers/local/{exam_id}/answer-key`. The online
+workspace uses the `change_paper_key` relay operation. The Pi is the writer for
+both paths. Deploy the edge release before publishing the dashboard build.

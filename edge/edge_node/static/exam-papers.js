@@ -32,11 +32,38 @@ function option(value, label) {
   element.value = value; element.textContent = label;
   return element;
 }
+let savedPapers = [];
+
+function renderKey() {
+  const exam = savedPapers.find((paper) => paper.id === $("paper-exam").value);
+  $("key-reason").value = "";
+  $("key-questions").replaceChildren(...(exam?.template.questions || []).map((q) => {
+    const label = document.createElement("label");
+    label.textContent = q.prompt || q.id;
+    const select = document.createElement("select");
+    select.dataset.question = q.id;
+    select.replaceChildren(...q.options.map((o) => option(o.label, o.text || o.label)));
+    select.value = exam.answer_key[q.id];
+    label.append(select);
+    return label;
+  }));
+}
+
 async function refresh() {
   const selected = $("paper-exam").value;
-  const exams = await (await api("/papers/local")).json();
+  const [exams, subjects] = await Promise.all([
+    api("/papers/local").then((response) => response.json()),
+    api("/subjects/local").then((response) => response.json()),
+  ]);
+  const subject = $("paper-subject");
+  const previous = subject.value;
+  subject.replaceChildren(option("", "No subject"), ...subjects.items.filter((s) => !s.archived).map((s) => option(s.id, s.name)));
+  if ([...subject.options].some((o) => o.value === previous)) subject.value = previous;
+  savedPapers = exams.items;
   $("paper-exam").replaceChildren(option("", "Choose a prepared exam…"), ...exams.items.map((e) => option(e.id, `${e.title} · ${e.id.slice(0, 8)}`)));
   if (exams.items.some((e) => e.id === selected)) $("paper-exam").value = selected;
+  else if (exams.items.length) $("paper-exam").value = exams.items[0].id;
+  renderKey();
   const students = [];
   for (let offset = 0; offset < 5000; offset += 100) {
     const batch = await (await api(`/students/local?limit=100&offset=${offset}`)).json();
@@ -53,11 +80,11 @@ function examId() {
   return id;
 }
 async function refreshAttempts() {
-  const query = $("paper-exam").value ? `?exam_id=${encodeURIComponent($("paper-exam").value)}` : "";
-  const result = await (await api(`/papers/local/attempts${query}`)).json();
+  const result = await (await api("/papers/local/attempts")).json();
+  result.items = result.items.filter((a) => a.exam_id === $("paper-exam").value || (a.superseded && !a.submission_ref));
   $("attempts").replaceChildren(...result.items.map((a) => {
     const li = document.createElement("li");
-    li.textContent = `${a.student_code} · ${a.name}: ${a.scanned_pages}/${a.page_count} pages · ${a.submission_ref ? "complete - see student progress/review" : "pending pages"} · copy ${a.id.slice(0, 12)}`;
+    li.textContent = `${a.student_code} · ${a.name}: ${a.scanned_pages}/${a.page_count} pages · ${a.submission_ref ? "complete - see student progress/review" : a.superseded ? "fresh copy required" : "pending pages"} · copy ${a.id.slice(0, 12)}`;
     for (const page of a.received_pages || []) {
       const link = document.createElement("a");
       link.href = `/papers/local/attempts/${a.id}/pages/${page}/images/annotated`;
@@ -89,11 +116,31 @@ function action(id, work) {
     finally { buttons.forEach((b) => { b.disabled = false; }); }
   });
 }
+action("update-key", async () => {
+  const answer_key = Object.fromEntries(
+    Array.from($("key-questions").querySelectorAll("select"), (field) => [field.dataset.question, field.value]),
+  );
+  const result = await (await api(`/papers/local/${examId()}/answer-key`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({answer_key, reason: $("key-reason").value}),
+  })).json();
+  await refresh();
+  $("paper-exam").value = result.exam.id;
+  renderKey();
+  await refreshAttempts();
+  notice(`Regraded ${result.regraded}. Needs review ${result.review_required}. Skipped ${result.skipped}. Download a fresh PDF.`);
+});
+
 action("prepare", async () => {
   const body = JSON.parse($("definition").value);
+  body.subject_ref = $("paper-subject").value.trim() || null;
+  const due = $("paper-due").value;
+  body.due_at = due ? new Date(due).toISOString() : null;
   const exam = await (await api("/papers/local", json(body))).json();
   await refresh();
   $("paper-exam").value = exam.id;
+  renderKey();
   await refreshAttempts();
 });
 action("refresh", refresh);
@@ -129,7 +176,7 @@ action("upload", async () => {
   }
   await refreshAttempts();
 });
-$("paper-exam").addEventListener("change", () => refreshAttempts().catch((error) => notice(error.message)));
+$("paper-exam").addEventListener("change", () => { renderKey(); refreshAttempts().catch((error) => notice(error.message)); });
 $("definition-file").addEventListener("change", async () => {
   const file = $("definition-file").files[0];
   if (!file) return;

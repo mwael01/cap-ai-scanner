@@ -5,6 +5,7 @@ export const SCANNER_ID = import.meta.env.VITE_SCANNER_ID || 'cap-scanner';
 const PREFIX = `remote/${SCANNER_ID}`;
 export type ScannerOperation =
   | 'prepare_paper'
+  | 'change_paper_key'
   | 'export_pdf'
   | 'upload_scan'
   | 'capture'
@@ -21,6 +22,7 @@ export interface PaperAttempt {
   page_count: number;
   received_pages: number[];
   submission_ref: string | null;
+  superseded?: boolean;
   name: string;
   student_code: string;
   page_images?: Record<string, string>;

@@ -25,12 +25,20 @@
     <label for="definition">Exam title, metadata, questions, and answer key</label>
     <textarea id="definition" rows="20" spellcheck="false" style="width:100%;box-sizing:border-box"></textarea>
     <button id="prepare" type="button">Save new exam</button>
-    <p>Saved exams are immutable. Saving creates a separate assessment; use teacher review to correct an existing grade. The answer key is excluded from student PDFs.</p>
+    <p>The answer key is excluded from student PDFs.</p>
+    <label>Subject <select id="paper-subject"><option value="">No subject</option></select></label>
+    <label>Due date <input id="paper-due" type="datetime-local"></label>
   </section>
   <section class="peripherals-section" aria-labelledby="download-heading">
     <h2 id="download-heading">2. Download personalized papers</h2>
     <label for="paper-exam">Saved exam</label>
     <select id="paper-exam"></select>
+    <details>
+      <summary>Correct answer key</summary>
+      <div id="key-questions"></div>
+      <label>Correction reason <input id="key-reason" maxlength="1000"></label>
+      <button id="update-key" type="button">Save corrected key and regrade</button>
+    </details>
     <button id="refresh" type="button">Refresh exams and roster</button>
     <label for="paper-students">Students (select one or more)</label>
     <select id="paper-students" multiple size="8" style="width:100%"></select>

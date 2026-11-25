@@ -2,8 +2,14 @@
 
 import json
 import sqlite3
+from uuid import uuid4
 
-from edge_node.student_models import StudentConflict, StudentError
+from edge_node.student_models import (
+    StudentConflict,
+    StudentError,
+    StudentNotFound,
+    utc_now,
+)
 from edge_node.student_store import StudentStore, fetch
 
 PAPER_SCHEMA = """
@@ -35,11 +41,116 @@ class PaperStore:
         # Additive extension, like sync bookkeeping; schema-v2 rows are untouched.
         db.executescript(PAPER_SCHEMA)
 
+    @staticmethod
+    def require_current_paper(db: sqlite3.Connection, exam: dict) -> None:
+        if db.execute(
+            "SELECT 1 FROM local_exams WHERE assessment_ref=? AND version_number>? "
+            "AND template_id='a4-packet-v1'",
+            (exam["assessment_ref"], exam["version_number"]),
+        ).fetchone():
+            raise StudentConflict(
+                "This paper version was replaced. Download a fresh PDF."
+            )
+
+    def change_paper_key(self, exam_id: str, key: dict[str, str], reason: str) -> dict:
+        counts = dict(regraded=0, review_required=0, skipped=0)
+        with self.write() as db:
+            row = db.execute(
+                "SELECT * FROM local_exams WHERE id=?", (exam_id,)
+            ).fetchone()
+            if row is None:
+                raise StudentNotFound("Saved exam does not exist")
+            exam = self._exam(row)
+            if exam["template_id"] != "a4-packet-v1":
+                raise StudentError("Choose a saved personalized paper")
+            self.require_current_paper(db, exam)
+            choices = {
+                q["id"]: {o["label"] for o in q["options"]}
+                for q in exam["template"]["questions"]
+            }
+            if key.keys() != choices.keys() or any(
+                v not in choices[k] for k, v in key.items()
+            ):
+                raise StudentError("Supply one valid answer for every saved question")
+            if key == exam["answer_key"]:
+                raise StudentError("The answer key has not changed")
+            now = utc_now()
+            updated = {**exam, "id": uuid4().hex, "answer_key": key, "created_at": now}
+            self._insert_exam(db, updated)
+            rows = db.execute(
+                "SELECT s.id FROM local_submissions s "
+                "JOIN local_exams e ON e.id=s.exam_id "
+                "WHERE e.assessment_ref=? AND e.template_id='a4-packet-v1'",
+                (exam["assessment_ref"],),
+            ).fetchall()
+            for submission in rows:
+                row = db.execute(
+                    "SELECT s.id,s.report_json,r.source FROM local_submissions s "
+                    "LEFT JOIN local_grading_revisions r "
+                    "ON r.id=s.active_grading_revision_ref WHERE s.id=?",
+                    (submission["id"],),
+                ).fetchone()
+                answers = json.loads(row["report_json"])["grading"]["answers"]
+                if (
+                    row["source"] != "automated"
+                    or {a["question_id"] for a in answers} != key.keys()
+                ):
+                    counts["skipped"] += 1
+                    continue
+                for answer in answers:
+                    expected = key[answer["question_id"]]
+                    answer["expected"] = expected
+                    if answer["status"] in ("correct", "incorrect"):
+                        correct = answer["selected"] == expected
+                        answer.update(
+                            status="correct" if correct else "incorrect",
+                            awarded_points=answer["max_points"] if correct else 0,
+                            feedback="Correct answer."
+                            if correct
+                            else f"Review this question. Expected {expected}.",
+                        )
+                review = any(a["needs_review"] for a in answers)
+                revision = uuid4().hex
+                db.execute(
+                    "INSERT INTO local_grading_revisions "
+                    "(id,submission_ref,exam_id,revision_number,earned_points,max_points,"
+                    "answers_json,feedback_json,source,reason,created_at,finalized_at) "
+                    "VALUES (?,?,?,(SELECT MAX(revision_number)+1 "
+                    "FROM local_grading_revisions "
+                    "WHERE submission_ref=?),?,?,?,?,'automated',?,?,?)",
+                    (
+                        revision,
+                        row["id"],
+                        updated["id"],
+                        row["id"],
+                        sum(a["awarded_points"] for a in answers),
+                        sum(a["max_points"] for a in answers),
+                        json.dumps(answers),
+                        json.dumps({a["question_id"]: a["feedback"] for a in answers}),
+                        reason,
+                        now,
+                        None if review else now,
+                    ),
+                )
+                db.execute(
+                    "UPDATE local_submissions SET active_grading_revision_ref=?,"
+                    "grading_status=?,"
+                    "revision=revision+1,sync_status='pending' WHERE id=?",
+                    (revision, "needs_review" if review else "final", row["id"]),
+                )
+                counts["review_required" if review else "regraded"] += 1
+        return {"exam": self.get_exam(updated["id"]), **counts}
+
     def paper_attempts(self, exam_id: str | None = None) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
                 "SELECT a.*,s.name,s.student_code,COUNT(p.page) AS scanned_pages, "
-                "GROUP_CONCAT(p.page) AS received_page_numbers "
+                "GROUP_CONCAT(p.page) AS received_page_numbers, "
+                "EXISTS(SELECT 1 FROM local_exams n JOIN local_exams e "
+                "ON e.id=a.exam_id "
+                "WHERE n.assessment_ref=e.assessment_ref "
+                "AND n.template_id=e.template_id "
+                "AND n.version_number>e.version_number) AS superseded "
                 "FROM local_paper_attempts a JOIN local_students s "
                 "ON s.id=a.student_ref LEFT JOIN local_paper_pages p "
                 "ON p.attempt_ref=a.id WHERE (? IS NULL OR a.exam_id=?) "
@@ -84,7 +195,8 @@ class PaperStore:
                 "Paper student QR must match an active roster student and any "
                 "manual selection; resolve the roster/selection before rescanning"
             )
-        with self.connection() as db, db:
+        with self.write() as db:
+            self.require_current_paper(db, exam)
             fetch(db, "students", identity["student_ref"], active=True)
             attempt = db.execute(
                 "SELECT * FROM local_paper_attempts WHERE id=?", (attempt_id,)

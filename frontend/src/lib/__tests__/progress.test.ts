@@ -108,7 +108,7 @@ describe('Student & Class Progress Parity Engine', () => {
           assessment_ref: 'a1',
           student_ref: 'stu1',
           assigned_at: '2026-11-01T00:00:00Z',
-          max_points: 20,
+          max_points: 25,
           withdrawn_at: null,
           withdrawal_reason: null,
           origin: 'class',
