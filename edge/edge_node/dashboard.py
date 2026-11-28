@@ -141,7 +141,8 @@ def install_dashboard(
         with operation():
             app.state.store.require_capacity()
             started = perf_counter()
-            image = get_camera().capture(sample=sample)
+            with app.state.lighting.illuminate():
+                image = get_camera().capture(sample=sample)
             result = store.test(image, request)
             result["total_ms"] = round((perf_counter() - started) * 1000, 2)
             atomic_json(store.directory(result["id"]) / "test.json", result)
@@ -168,9 +169,9 @@ def install_dashboard(
         with operation():
             app.state.store.require_capacity()
             store.session(session_id)
-            return JSONResponse(
-                store.collect(session_id, get_camera().capture()), headers=NO_CACHE
-            )
+            with app.state.lighting.illuminate():
+                image = get_camera().capture()
+            return JSONResponse(store.collect(session_id, image), headers=NO_CACHE)
 
     @app.post("/calibration/sessions/{session_id}/solve")
     def solve(session_id: str) -> JSONResponse:

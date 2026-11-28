@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import RLock, Timer
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from loguru import logger
 
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 
 
 class LightingController:
-    """Manage the scan box LED strip switch without leaving it energized on exit."""
+    """Manage the scan box illumination switch with concurrent named holds."""
 
     def __init__(
         self,
@@ -35,6 +36,7 @@ class LightingController:
         self._closed = False
         self._available = False
         self._on = False
+        self._holders: set[str] = set()
         self._detail: str | None = None
         self._output: Any = None
         self._resources: list[Device | Factory] = []
@@ -73,6 +75,7 @@ class LightingController:
     def _fail(self, exc: Exception) -> None:
         self._available = False
         self._on = False
+        self._holders.clear()
         self._detail = str(exc)
         logger.error("Scan box lighting unavailable: {}", exc)
         self._release_resources()
@@ -92,37 +95,85 @@ class LightingController:
             self._timer.cancel()
             self._timer = None
 
-    def turn_on(self) -> bool:
-        """Energize the LED strip if available. Returns True if turned on."""
-        with self._lock:
-            self._cancel_timer()
-            if self._closed or self.mode == "disabled" or not self._available:
-                return False
-            try:
+    def _sync_output_locked(self) -> bool:
+        if self._closed or self.mode == "disabled" or not self._available:
+            self._on = False
+            return False
+        desired = bool(self._holders)
+        if desired == self._on:
+            return self._on
+        try:
+            if desired:
                 self._output.on()
-                self._on = True
-                return True
-            except Exception as exc:
-                self._fail(exc)
-                return False
+            else:
+                self._output.off()
+            self._on = desired
+            return self._on
+        except Exception as exc:
+            self._fail(exc)
+            return False
 
-    def turn_off(self) -> None:
-        """Turn off the LED strip safely."""
+    def hold(self, owner: str) -> bool:
+        """Keep scan box lighting energized for the named owner."""
+        with self._lock:
+            if self._closed or self.mode == "disabled" or not self._available:
+                return False
+            self._holders.add(owner)
+            return self._sync_output_locked()
+
+    def release(self, owner: str) -> None:
+        """Release a named lighting hold and switch off when no holders remain."""
+        with self._lock:
+            if owner == "pulse":
+                self._cancel_timer()
+            self._holders.discard(owner)
+            self._sync_output_locked()
+
+    @contextmanager
+    def hold_context(self, owner: str, *, warmup: bool = False) -> Iterator[bool]:
+        """Hold lighting on for a scoped block, releasing cleanly on exit."""
+        with self._lock:
+            was_on = self._on
+            lit = self.hold(owner)
+        try:
+            if lit and warmup and not was_on and self._warmup_ms > 0:
+                time.sleep(self._warmup_ms / 1000.0)
+            yield lit
+        finally:
+            if lit:
+                self.release(owner)
+
+    def turn_on(self) -> bool:
+        """Energize scan box lighting manually. Returns True if turned on."""
         with self._lock:
             self._cancel_timer()
+            self._holders.discard("pulse")
             if self._closed or self.mode == "disabled" or not self._available:
-                self._on = False
-                return
-            try:
-                self._output.off()
-                self._on = False
-            except Exception as exc:
-                self._fail(exc)
+                return False
+            self._holders.add("manual")
+            return self._sync_output_locked()
+
+    def turn_off(self, *, force: bool = False) -> None:
+        """Release manual lighting hold (or clear all holds when force=True)."""
+        with self._lock:
+            self._cancel_timer()
+            if force:
+                self._holders.clear()
+            else:
+                self._holders.discard("manual")
+                self._holders.discard("pulse")
+            self._sync_output_locked()
 
     def pulse(self, duration_s: float = 0.5) -> bool:
-        """Turn on the LED strip briefly and turn it off automatically."""
+        """Turn on lighting briefly and turn it off automatically."""
         with self._lock:
-            if not self.turn_on():
+            self._cancel_timer()
+            self._holders.discard("manual")
+            if self._closed or self.mode == "disabled" or not self._available:
+                return False
+            self._holders.add("pulse")
+            if not self._sync_output_locked():
+                self._holders.discard("pulse")
                 return False
             gen = self._generation
             timer = Timer(duration_s, self._on_pulse_timeout, args=(gen,))
@@ -136,24 +187,14 @@ class LightingController:
             if self._closed or generation != self._generation:
                 return
             self._timer = None
-            if self._available and self._output is not None:
-                try:
-                    self._output.off()
-                    self._on = False
-                except Exception as exc:
-                    self._fail(exc)
+            self._holders.discard("pulse")
+            self._sync_output_locked()
 
     @contextmanager
     def illuminate(self) -> Iterator[bool]:
-        """Turn on illumination, wait warmup_ms, and always turn off on exit."""
-        lit = self.turn_on()
-        try:
-            if lit and self._warmup_ms > 0:
-                time.sleep(self._warmup_ms / 1000.0)
+        """Ensure lighting is on during capture without clobbering steady holds."""
+        with self.hold_context(f"capture:{uuid4().hex[:8]}", warmup=True) as lit:
             yield lit
-        finally:
-            if lit:
-                self.turn_off()
 
     def snapshot(self) -> dict[str, Any]:
         """Return current illumination state for telemetry and dashboard UI."""
@@ -164,15 +205,17 @@ class LightingController:
                 "on": self._on,
                 "pin_bcm": self._pin,
                 "warmup_ms": self._warmup_ms,
+                "holders": sorted(self._holders),
                 "detail": self._detail,
             }
 
     def close(self) -> None:
-        """Ensure the LED strip is off and release GPIO resources."""
+        """Ensure the lighting is off and release GPIO resources."""
         with self._lock:
             if self._closed:
                 return
             self._cancel_timer()
+            self._holders.clear()
             if self._available and self._output is not None:
                 try:
                     self._output.off()

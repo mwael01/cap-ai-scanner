@@ -4,7 +4,7 @@ This document defines the circuit schematics, pin mappings, operational sequence
 and integration plans for the **three hardware peripherals** added to the Raspberry Pi
 edge node:
 1. **Transistor-Driven Audio Feedback (TMB12A05 Active Buzzer on BCM23)**.
-2. **Pre-Capture Scan Box Illumination (5V LED Strip Switched via BCM12)**.
+2. **Scan Box Illumination (5V 5-LED Parallel Array / LED Strip Switched via BCM12 + TIP122)**.
 3. **On-Device Status & Grading Display (1.54" SPI ST7789 $240 \times 240$ IPS LCD)**.
 
 ---
@@ -17,12 +17,12 @@ header (Raspberry Pi 3B / 3B+ / Zero 2 W):
 | BCM GPIO | Physical Header Pin | Peripheral Function | Hardware Component / Driver | Electrical Characteristics |
 | :---: | :---: | :--- | :--- | :--- |
 | **—** | **Pin 1** | 3.3V Logic Power | ST7789 VCC & BLK Backlight | 3.3V DC rail ($\le 50\text{ mA}$) |
-| **—** | **Pin 2 / 4** | 5.0V Power Rail | Buzzer (+) & LED Strip (+) | 5V DC rail (from Pi power input) |
+| **—** | **Pin 2 / 4** | 5.0V Power Rail | Buzzer (+) & 5-LED Array / LED Strip (+) | 5V DC rail (from Pi power input) |
 | **—** | **Pin 6, 9, 14, 20, 25** | System Ground (GND) | Common ground return | Shared direct GND plane |
 | **BCM 8** | **Pin 24** | SPI0 Chip Select 0 (`CE0`) | ST7789 Display `CS` | 3.3V active-low SPI select |
 | **BCM 10** | **Pin 19** | SPI0 Master-Out-Slave-In (`MOSI`) | ST7789 Display `SDA` / `MOSI` | 3.3V high-speed serial data |
 | **BCM 11** | **Pin 23** | SPI0 Serial Clock (`SCLK`) | ST7789 Display `SCL` / `CLK` | 3.3V high-speed clock ($\le 40\text{ MHz}$) |
-| **BCM 12** | **Pin 32** | **Scan Box Illumination Switch** | **TIP122 NPN Darlington Base** | 3.3V active-high switch ($\approx 2.6\text{ mA}$) |
+| **BCM 12** | **Pin 32** | **Scan Box Illumination Switch** | **TIP122 NPN Darlington Base** | 3.3V active-high switch ($\approx 1.9\text{ mA}$) |
 | **BCM 17** | **Pin 11** | Display Hardware Reset (`RST`) | ST7789 Display `RES` / `RST` | 3.3V active-low reset |
 | **BCM 23** | **Pin 16** | **Audio Acceptance Buzzer** | **2N2222 NPN Driver Base** | 3.3V active-high pulse ($\approx 2.6\text{ mA}$) |
 | **BCM 24** | **Pin 18** | *Unassigned / Free* | *Retired (discrete LEDs replaced by ST7789 display)* | GPIO line unconfigured / pulled down |
@@ -104,58 +104,81 @@ GPIO 23 (Physical Pin 16) ───[ 1 kΩ ]───┬───► Transistor 
 
 ---
 
-## 3. Pre-Capture Scan Box Illumination Subsystem (BCM12)
+## 3. Scan Box Illumination Subsystem (BCM12)
 
 ### 3.1 Illumination Design Goals
 * **Target Metric:** Radiometric Uniformity $U_{\text{illum}} \ge 90\%$ (Coefficient of Variation $\text{CoV} < 0.10$) across the A4 sheet.
-* **Behavior:** Eliminates ambient room shadows and paper grain variation.
-* **Thermal & Power Efficiency:** Keeps the high-output LED strip OFF during idle intervals to prevent heat buildup inside the scan box and reduce power consumption, pulsing ON only before image acquisition.
+* **Behavior:** Eliminates ambient room shadows and paper grain variation, and provides steady light during live preview, auto-capture, calibration, and on-demand scans.
+* **Thermal & Power Efficiency:** Keeps illumination OFF when idle, energizing automatically only while a capture, calibration test, auto-capture session, live preview viewer, or manual override holds a lighting lease.
 
-### 3.2 Power Switch Circuit (TIP122 Darlington NPN)
-A high-output 5V white LED strip (30–50 cm length) draws between $300\text{ mA}$ and $1.2\text{ A}$. This load is switched using a **TIP122 NPN Darlington Power Transistor** (rated 100V, 5A, TO-220 package):
+### 3.2 Power Switch Circuit (TIP122 Darlington NPN + 5 Parallel White LEDs)
+The scan box illumination load is switched on the low side using a **TIP122 NPN Darlington Power Transistor** (rated 100V, 5A, TO-220 package; **TIP132** 100V/8A is an identical `B-C-E` drop-in alternative).
+
+**TO-220 Pinout (facing printed text, metal tab in back, legs down):** `Pin 1 (Left) = Base`, `Pin 2 (Center, connected to metal tab) = Collector`, `Pin 3 (Right) = Emitter`. Keep the live Collector metal tab insulated from GND, +5V, and Pi metal shields.
 
 ```text
-Raspberry Pi 5V Rail (Physical Pin 2 or 4) ────────────► LED Strip Positive (+)
-                                                          │
-                                                      [LED STRIP]
-                                                          │
-                                                   LED Strip Negative (−)
-                                                          │
-                                                          ▼ Collector (Pin 2 / Center)
-                                                      ┌────────┐
-Raspberry Pi GPIO 12 ───────[ 1 kΩ Resistor ]───┬─────┤ TIP122 │ (TO-220 NPN)
-(Physical Pin 32)                               │     └────────┘
-                                             [ 10 kΩ ]    │ Emitter (Pin 3 / Right)
-                                                │         │
-Raspberry Pi GND (Physical Pin 6) ──────────────┴─────────┴──► Pi GND
+Raspberry Pi +5V Rail (Physical Pin 2 or Pin 4)
+  │
+  ├─────────────┬─────────────┬─────────────┬─────────────┐
+  │             │             │             │             │
+[68 Ω]        [68 Ω]        [68 Ω]        [68 Ω]        [68 Ω]   (Production: 5× 68 Ω or 100 Ω 1/4W,
+  │             │             │             │             │       one resistor per LED branch;
+  ▼ (+) Anode   ▼ (+)         ▼ (+)         ▼ (+)         ▼ (+)   or bench-test 220 Ω || 1 kΩ || 1 kΩ)
+ LED 1         LED 2         LED 3         LED 4         LED 5   (5mm White LEDs, Vf ≈ 3.0–3.2V)
+  │ (−) Cath.   │ (−)         │ (−)         │ (−)         │ (−)
+  │             │             │             │             │
+  └─────────────┴─────────────┴──────┬──────┴─────────────┘
+                                     │
+                                     ▼ Collector (Pin 2 / Center)
+                                 ┌────────┐
+Raspberry Pi GPIO 12 ───[ 1 kΩ ]─┬─►(1)   │  TIP122 (TO-220 NPN Darlington)
+(Physical Pin 32)                │  Base  │  (TIP132 drop-in compatible)
+                                 │ └──────┘
+                             [ 10 kΩ ] │ Emitter (Pin 3 / Right)
+                                 │     │
+Raspberry Pi GND ────────────────┴─────┴──► Pi GND (Physical Pin 6, 30, or 34)
 ```
 
-### 3.3 Pinout & Components
-* **Transistor:** TIP122 (Pin 1 = Base, Pin 2 = Collector, Pin 3 = Emitter).
-* **Resistors:**
-  * $1\text{ k}\Omega$ quarter-watt series resistor on BCM12 limits base drive current to $\approx 2.6\text{ mA}$.
-  * $10\text{ k}\Omega$ pull-down from base to GND ensures the lighting remains dark on boot.
+*Drop-In 5V LED Strip Option:* A 5V white LED strip (with built-in SMD current-limiting resistors) connects directly between `+5V` and **TIP122 Collector (Pin 2)** using the exact same `1 kΩ` / `10 kΩ` base driver stage.
+
+### 3.3 Electrical Calculations & Component Notes
+* **Transistor:** TIP122 (Pin 1 = Base, Pin 2 = Collector + tab, Pin 3 = Emitter); TIP132 is a direct drop-in.
+* **Base Drive Resistors (Permanent):**
+  * **$1\text{ k}\Omega$ (1/4 W) series resistor on BCM12:** Because TIP122 is a Darlington pair ($V_{BE(\text{on})} \approx 1.4\text{ V}$), GPIO current is:
+    $$I_{\text{GPIO}} = \frac{3.3\text{ V} - 1.4\text{ V}}{1000\,\Omega} \approx 1.9\text{ mA}$$
+    Subtracting $\approx 0.14\text{ mA}$ through the $10\text{ k}\Omega$ pull-down leaves $I_B \approx 1.76\text{ mA}$, saturating TIP122 cleanly well past $400\text{ mA}$ while staying safely below the $16\text{ mA}$ Pi GPIO limit.
+  * **$10\text{ k}\Omega$ (1/4 W) pull-down from Base to GND:** Reinforces TIP122's internal bleed resistor to guarantee the LEDs stay dark on boot, reboot, and shutdown.
+* **LED Branch Sizing (5V Rail, $V_{CE(\text{sat})} \approx 0.8\text{ V}$, White LED $V_f \approx 3.1\text{ V}$):**
+  * Voltage across each branch resistor: $V_R = 5.0 - 3.1 - 0.8 = 1.1\text{ V}$.
+  * **Recommended Production (`5× 68 Ω` 1/4 W):** $\approx 16\text{ mA}$ per LED ($\approx 80\text{ mA}$ total on Pi 5V rail, $\approx 64\text{ mW}$ on TIP122 — no heatsink needed). `5× 100 Ω` gives $\approx 11\text{ mA}$ per LED.
+  * **Low-Current Bench Test (`220 Ω || 1 kΩ || 1 kΩ ≈ 153 Ω` shared):** Caps total load at $\approx 8.5\text{ mA}$ ($\approx 1.7\text{ mA}$/LED, safe for initial hardware bring-up before installing individual `68 Ω` resistors).
+  * **Optical Diffusion:** Space the 5 LEDs evenly around the scan-box perimeter behind a matte diffuser (tracing paper or frosted acrylic 2–3 cm below the domes) to eliminate narrow-beam hotspots and pass `QUALITY_MAX_ILLUMINATION_CV=0.10`.
 * **Alternative (Logic-Level N-MOSFET):** If an **IRLZ44N** or **FQP30N06L** is used instead of a TIP122, connect BCM12 to the Gate through a $220\,\Omega$ inrush resistor with the same $10\text{ k}\Omega$ pull-down to GND.
 
-### 3.4 Operational Capture Sequence
-To ensure optical stability, the edge service manages illumination through a non-blocking lifecycle:
+### 3.4 Operational Lifecycle (Lease-Based Smart Lighting)
+`LightingController` tracks concurrent named holders (`manual`, `auto_capture`, `preview:<id>`, `capture:<id>`, `pulse`) so BCM12 stays HIGH whenever any active workflow needs illumination and turns LOW automatically when the last holder releases:
+
+* **Live Preview (`/preview/stream`, physical `/preview`):** Holds `preview:<id>` while viewers are connected when `LIGHTING_ON_PREVIEW=true` (default), releasing immediately on HTTP disconnect.
+* **Auto-Capture (`Scanner`):** Holds `auto_capture` while automatic paper detection is enabled when `LIGHTING_ON_AUTO_CAPTURE=true` (default), releasing on pause or shutdown.
+* **Captures, Camera Test & Calibration (`/capture`, `/quality`, `/grade`, `/camera/test`, `/calibration/.../samples`):** Uses `illuminate()` (`capture:<id>` with `LIGHTING_WARMUP_MS=80` when transitioning from OFF; skips warmup sleep and preserves steady holds when already ON).
+* **Manual Dashboard Override (`POST /peripherals/test`):** `on` holds `manual`, `pulse` fires a timed 0.5s pulse, and `off` clears all active holds (`force=True`) so the operator can always switch the light off immediately.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Client as Web / API Client
-    participant API as Edge API (/capture or /grade)
-    participant Light as BCM12 Lighting Controller
-    participant Cam as OV5647 Camera (rpicam-still)
+    participant API as Edge API (/capture, /grade, /camera/test)
+    participant Light as BCM12 LightingController (Holders)
+    participant Cam as Camera (USB / rpicam)
     participant Screen as ST7789 Display
 
     Client->>API: POST /capture (or /grade)
     API->>Screen: Render "CAPTURING..." status screen
-    API->>Light: Turn ON (BCM12 = HIGH)
-    Note over Light,Cam: Warmup Delay: 80 ms (LED flux stabilization)
-    API->>Cam: Trigger still acquisition (2592 x 1944)
+    API->>Light: illuminate() -> hold("capture:<id>")
+    Note over Light,Cam: Waits LIGHTING_WARMUP_MS (80 ms) only if transitioning OFF -> ON
+    API->>Cam: Trigger still acquisition
     Cam-->>API: JPEG bytes received
-    API->>Light: Turn OFF (BCM12 = LOW)
+    API->>Light: release("capture:<id>") -> OFF if no steady holders remain
     API->>Screen: Render "ANALYZING..." quality status
 ```
 
@@ -225,8 +248,8 @@ stateDiagram-v2
    * Enable `BUZZER_ENABLED=true` in `edge/.env`.
    * Verify synchronized single-pulse audible feedback ($250\text{ ms}$) on accepted scans and error patterns via the 2N2222 transistor driver on BCM23.
 3. **Scan Box Lighting Module (`edge/edge_node/lighting.py`):**
-   * Configurable settings: `LIGHTING_PIN=12`, `LIGHTING_ENABLED=true`, `LIGHTING_WARMUP_MS=80`.
-   * Integrated into `/capture`, `/quality`, and `/grade` pipelines.
+   * Configurable settings: `LIGHTING_PIN=12`, `LIGHTING_WARMUP_MS=80`, `LIGHTING_ON_PREVIEW=true`, `LIGHTING_ON_AUTO_CAPTURE=true`.
+   * Integrated across `/capture`, `/quality`, `/grade`, `/camera/test`, `/calibration/.../samples`, `/preview/stream`, and `Scanner` auto-capture using named lighting holds.
    * Added to `reset_outputs.py` for guaranteed low-state cleanup on system stop or crash.
 4. **Display Driver & UI Engine (`edge/edge_node/display.py`):**
    * Background display task decoupled from capture timing (prevents SPI drawing from blocking $< 1.0\text{s}$ grading).

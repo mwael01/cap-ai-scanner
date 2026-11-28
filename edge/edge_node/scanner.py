@@ -68,10 +68,20 @@ class Scanner:
         self.summary = self.queue.summary()
         self.threads: list[Thread] = []
         self.display: Any = None
+        self.lighting: Any = None
+
+    def _sync_lighting(self) -> None:
+        if self.lighting is None or not self.settings.lighting_on_auto_capture:
+            return
+        if self.options.enabled:
+            self.lighting.hold("auto_capture")
+        else:
+            self.lighting.release("auto_capture")
 
     def start(self) -> None:
         self.queue.recover()
         self.refresh()
+        self._sync_lighting()
         self.threads = [
             Thread(target=self._detect, name="paper-gate", daemon=True),
             Thread(target=self._analyze, name="scan-analysis", daemon=True),
@@ -82,6 +92,8 @@ class Scanner:
     def close(self) -> None:
         self.stop.set()
         self.wake.set()
+        if self.lighting is not None:
+            self.lighting.release("auto_capture")
         for thread in self.threads:
             thread.join(timeout=self.settings.camera_timeout_s + 2)
 
@@ -140,6 +152,7 @@ class Scanner:
             self.options = options
             self.version += 1
             self.condition.notify_all()
+        self._sync_lighting()
         self.set_phase("waiting_for_paper" if options.enabled else "paused")
 
     def _detect(self) -> None:

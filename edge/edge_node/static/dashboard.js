@@ -660,8 +660,11 @@ function renderPeripherals(data) {
     ? `${light.mode} · ${light.on ? "ON" : "OFF"}`
     : `${light.mode || "disabled"}`;
   $("light-pill").classList.toggle("good", !!light.available);
+  const lightHolders = Array.isArray(light.holders) && light.holders.length
+    ? ` · active: ${light.holders.map((h) => h.split(":")[0]).join(", ")}`
+    : "";
   $("light-meta").textContent =
-    `BCM${light.pin_bcm ?? 12} LED strip · warmup: ${light.warmup_ms ?? 80} ms`;
+    `BCM${light.pin_bcm ?? 12} scan box lighting · warmup: ${light.warmup_ms ?? 80} ms${lightHolders}`;
 
   $("peripherals-log").textContent = JSON.stringify(data, null, 2);
 }

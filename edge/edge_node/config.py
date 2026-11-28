@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     indicator_gpio_chip: int = Field(default=0, ge=0)
     lighting_pin: int = Field(default=12, ge=2, le=27)
     lighting_warmup_ms: int = Field(default=80, ge=0, le=2000)
+    lighting_on_preview: bool = True
+    lighting_on_auto_capture: bool = True
 
     # 1.54" SPI ST7789 Display Subsystem (Milestone 7.8)
     display_enabled: bool = True

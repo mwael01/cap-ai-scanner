@@ -106,6 +106,7 @@ def create_app(
             )
         )
         scanner.display = app.state.display
+        scanner.lighting = app.state.lighting
         app.state.display.show_standby(
             ip=settings.host if settings.host != "0.0.0.0" else "127.0.0.1",
             port=settings.port,
@@ -315,10 +316,12 @@ def create_app(
             if not preview:
                 app.state.indicators.show("checking", capture_id)
                 app.state.display.show_capturing()
+            should_light = captured_image is None and (
+                not preview
+                or (settings.lighting_on_preview and not settings.mock_camera)
+            )
             light_ctx = (
-                app.state.lighting.illuminate()
-                if not preview and captured_image is None
-                else nullcontext(False)
+                app.state.lighting.illuminate() if should_light else nullcontext(False)
             )
             with light_ctx:
                 image = captured_image or get_camera().capture(
@@ -648,7 +651,12 @@ def create_app(
         async def frames():
             # An async generator closes its subscription immediately on HTTP
             # disconnect. No blocked thread or abandoned sync generator stays alive.
-            with provider.live.subscription():
+            light_ctx = (
+                app.state.lighting.hold_context(f"preview:{uuid4().hex[:8]}")
+                if settings.lighting_on_preview
+                else nullcontext(False)
+            )
+            with provider.live.subscription(), light_ctx:
                 sequence = -1
                 while True:
                     current = provider.live.preview_after(sequence)
@@ -877,7 +885,7 @@ def create_app(
             if light_state == "on":
                 app.state.lighting.turn_on()
             elif light_state == "off":
-                app.state.lighting.turn_off()
+                app.state.lighting.turn_off(force=True)
             elif light_state == "pulse":
                 app.state.lighting.pulse(0.5)
             else:
