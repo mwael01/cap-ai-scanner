@@ -345,6 +345,52 @@ class PaperTests(unittest.TestCase):
             self.assertEqual(graded.identity["paper"]["attempt_id"], ids[2])
             self.assertEqual(graded.report["objective_percentage"], 100)
 
+    def test_hybrid_objective_and_written_packet_grades_mcqs_and_crops_written(self):
+        stem_path = (
+            Path(__file__).resolve().parents[2]
+            / "templates/exams/stem-capstone-exam.json"
+        )
+        definition = json.loads(stem_path.read_text(encoding="utf-8"))
+        created = self.client.post("/papers/local", json=definition)
+        self.assertEqual(created.status_code, 201, created.text)
+        exam = created.json()
+        template = Template.model_validate(exam["template"])
+        self.assertEqual(template.page_count, 3)
+        self.assertEqual(len(template.questions), 8)
+        self.assertEqual(len(template.crops), 3)
+        self.assertEqual([c.page for c in template.crops], [3, 3, 3])
+
+        pdf_res = self.client.post(
+            f"/papers/local/{exam['id']}/pdf",
+            json={"student_refs": [self.student["id"]]},
+        )
+        self.assertEqual(pdf_res.status_code, 200, pdf_res.text[:100])
+        self.assertEqual(pdf_res.headers["x-paper-pages"], "3")
+        self.assertIn(b"/Count 3", pdf_res.content)
+
+        attempt = uuid4().hex
+        marks = {q: [a] for q, a in exam["answer_key"].items()}
+        last = None
+        for page in (1, 2, 3):
+            pixels = render_paper(
+                template, exam["id"], self.student, attempt, page, marks
+            )
+            frame = jpeg(camera_frame(pixels, skewed=page % 2 == 0))
+            res = self.upload(frame, exam=exam["id"])
+            self.assertEqual(res.status_code, 200, res.text)
+            last = res.json()
+
+        self.assertTrue(last["paper_status"]["complete"])
+        self.assertEqual(last["grading"]["objective_score"], 8)
+        self.assertEqual(last["grading"]["objective_max_score"], 8)
+        self.assertEqual(last["grading"]["objective_percentage"], 100)
+        self.assertEqual(len(last["grading"]["crops"]), 3)
+        for crop in last["grading"]["crops"]:
+            self.assertEqual(crop["status"], "pending_heavy_ai")
+            crop_img = self.store.image(attempt, crop["id"])
+            self.assertIsNotNone(crop_img)
+            self.assertGreater(len(crop_img), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@
   <p id="paper-notice" role="status" aria-live="polite"></p>
   <section class="peripherals-section" aria-labelledby="prepare-heading">
     <h2 id="prepare-heading">1. Prepare an exam</h2>
-    <p>Edit the JSON below or load your saved exam definition. Use four choices and A–D for multiple choice, or true_false and T/F. Each question can have its own points. Up to four questions fit on each page.</p>
+    <p>Edit the JSON below or load your saved exam definition. Use four choices and A–D for multiple choice, or true_false and T/F (up to four objective questions per page). Optional <code>written_questions</code> (short_answer / essay) are placed automatically on trailing lined pages and cropped for AI grading while MCQs grade instantly on the Pi.</p>
     <label for="definition-file">Load exam definition (JSON)</label>
     <input id="definition-file" type="file" accept="application/json,.json">
     <label for="definition">Exam title, metadata, questions, and answer key</label>

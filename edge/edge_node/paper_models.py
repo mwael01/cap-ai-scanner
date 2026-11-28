@@ -5,7 +5,15 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from edge_node.layout import Box, Option, Question, Schema, Template, load_template
+from edge_node.layout import (
+    Box,
+    Crop,
+    Option,
+    Question,
+    Schema,
+    Template,
+    load_template,
+)
 from edge_node.student_models import Reason, Ref, timestamp
 
 
@@ -34,6 +42,19 @@ class PaperQuestion(Schema):
         return self
 
 
+class PaperWrittenQuestion(Schema):
+    prompt: str = Field(min_length=1, max_length=240)
+    kind: Literal["short_answer", "essay"] = "short_answer"
+    points: float = Field(default=4, gt=0, le=100)
+
+    @model_validator(mode="after")
+    def valid_prompt(self) -> "PaperWrittenQuestion":
+        self.prompt = self.prompt.strip()
+        if not self.prompt:
+            raise ValueError("Written question cannot be blank")
+        return self
+
+
 class PaperCreate(Schema):
     title: str = Field(min_length=1, max_length=120)
     subject: str = Field(default="", max_length=80)
@@ -44,6 +65,9 @@ class PaperCreate(Schema):
         max_length=200,
     )
     questions: list[PaperQuestion] = Field(min_length=1, max_length=100)
+    written_questions: list[PaperWrittenQuestion] = Field(
+        default_factory=list, max_length=12
+    )
     subject_ref: Ref | None = None
     due_at: str | None = None
     questions_per_page: int = Field(default=4, ge=1, le=4)
@@ -54,7 +78,9 @@ class PaperCreate(Schema):
         self.due_at = timestamp(self.due_at)
         if not self.title:
             raise ValueError("Title cannot be blank")
-        if ceil(len(self.questions) / self.questions_per_page) > 25:
+        obj_pages = ceil(len(self.questions) / self.questions_per_page)
+        written_pages = ceil(len(self.written_questions) / 3)
+        if obj_pages + written_pages > 25:
             raise ValueError("Use at most 25 pages per exam")
         return self
 
@@ -83,12 +109,12 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
     questions = []
     for index, item in enumerate(body.questions):
         row = index % body.questions_per_page
-        y = 580 + row * 375
+        y = 634 + row * 360
         options = []
         labels = "ABCD" if item.kind == "mcq" else "TF"
         for j, (choice, text) in enumerate(zip(labels, item.choices, strict=True)):
-            x = 200 + (j % 2) * 640
-            oy = y + 140 + (j // 2) * 95
+            x = 206 + (j % 2) * 635
+            oy = y + 144 + (j // 2) * 90
             options.append(
                 Option(
                     label=choice,
@@ -108,6 +134,32 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
                 options=options,
             )
         )
+    obj_pages = ceil(len(questions) / body.questions_per_page)
+    crops: list[Crop] = []
+    # Lay out up to 3 written responses per dedicated trailing page with clean
+    # handwriting-only crop bounding boxes (excluding the printed prompt band).
+    written_slots = (
+        (634, 410),
+        (1068, 410),
+        (1502, 548),
+    )
+    for w_idx, item in enumerate(body.written_questions):
+        page = obj_pages + (w_idx // 3) + 1
+        slot_y, slot_h = written_slots[w_idx % 3]
+        # Reserve the top 116 px of each written card for badge + wrapped prompt.
+        crop_y = slot_y + 116
+        crop_h = slot_h - 128
+        crops.append(
+            Crop(
+                id=f"q{len(questions) + w_idx + 1}",
+                kind=item.kind,
+                page=page,
+                points=item.points,
+                prompt=item.prompt,
+                bbox=Box(x=198, y=crop_y, width=1244, height=crop_h),
+            )
+        )
+    written_pages = ceil(len(body.written_questions) / 3)
     template = Template(
         version=1,
         id="a4-packet-v1",
@@ -117,10 +169,10 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
         dictionary=base.dictionary,
         markers=base.markers,
         questions=questions,
-        crops=[],
+        crops=crops,
         qr_zone=Box(x=1170, y=230, width=330, height=330),
         packet=True,
-        page_count=ceil(len(questions) / body.questions_per_page),
+        page_count=obj_pages + written_pages,
         print_metadata=body.model_dump(
             include={"subject", "date", "class_name", "instructions"}
         ),

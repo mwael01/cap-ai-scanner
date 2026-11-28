@@ -156,7 +156,8 @@ def grade_sheet(
             )
         template = template.model_copy(
             update={
-                "questions": [q for q in template.questions if q.page == paper["page"]]
+                "questions": [q for q in template.questions if q.page == paper["page"]],
+                "crops": [c for c in template.crops if c.page == paper["page"]],
             }
         )
     qr_ms = (perf_counter() - qr_started) * 1000
@@ -285,10 +286,19 @@ def grade_sheet(
     crops = []
     for crop in template.crops:
         images[crop.id] = jpeg(warped[crop.bbox.slices()])
+        cv2.rectangle(
+            overlay,
+            (crop.bbox.x, crop.bbox.y),
+            (crop.bbox.x + crop.bbox.width, crop.bbox.y + crop.bbox.height),
+            (180, 110, 20),
+            2,
+        )
         crops.append(
             {
                 "id": crop.id,
                 "kind": crop.kind,
+                "page": crop.page,
+                "points": crop.points,
                 "bbox": crop.bbox.model_dump(),
                 "status": "not_read"
                 if crop.kind == "student_id"
@@ -303,7 +313,9 @@ def grade_sheet(
             "grading_scope": "objective_only",
             "objective_score": total,
             "objective_max_score": maximum,
-            "objective_percentage": round(100 * total / maximum, 2),
+            "objective_percentage": round(100 * total / maximum, 2)
+            if maximum > 0
+            else 0.0,
             "needs_review": any(a["needs_review"] for a in answers),
             "answers": answers,
             "crops": crops,

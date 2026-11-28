@@ -13,6 +13,21 @@ def label(image: np.ndarray, value: str, x: int, y: int, size: float = 0.65) -> 
     cv2.putText(image, value, (x, y), FONT, size, 25, 1, cv2.LINE_AA)
 
 
+def fit_label(
+    image: np.ndarray,
+    value: str,
+    x: int,
+    y: int,
+    max_width: int,
+    size: float = 0.6,
+) -> None:
+    """Scale down font slightly if needed so long prompts stay inside the box width."""
+    width = cv2.getTextSize(value, FONT, size, 1)[0][0]
+    if width > max_width and width > 0:
+        size = max(0.42, size * (max_width / width))
+    label(image, value, x, y, size)
+
+
 def render_sheet(
     template: Template,
     marks: dict[str, list[str]] | None = None,
@@ -81,23 +96,25 @@ def render_sheet(
                         25,
                         -1,
                     )
-    label(image, "C. SHORT ANSWERS - English, one line per answer", 180, 1505, 0.8)
+    label(image, "C. SHORT ANSWERS - English, 1 to 2 lines per answer", 180, 1485, 0.8)
     for index, crop in enumerate(
         [c for c in template.crops if c.kind == "short_answer"]
     ):
         b = crop.bbox
-        label(image, f"{index + 11}. {crop.prompt}", b.x, b.y - 20, 0.6)
+        fit_label(image, f"{index + 11}. {crop.prompt}", b.x, b.y - 18, b.width, 0.6)
         cv2.rectangle(
             image, (b.x - 8, b.y - 8), (b.x + b.width + 8, b.y + b.height + 8), 120, 1
         )
+        for y in range(b.y + 52, b.y + b.height - 10, 52):
+            cv2.line(image, (b.x + 10, y), (b.x + b.width - 10, y), 220, 1)
     essay = next(c for c in template.crops if c.kind == "essay")
     b = essay.bbox
-    label(image, "D. EXPLANATION - Three to four lines", 180, 1800, 0.8)
-    label(image, f"13. {essay.prompt}", b.x, b.y - 20, 0.6)
+    label(image, "D. EXPLANATION - Three to four lines", 180, 1852, 0.8)
+    fit_label(image, f"13. {essay.prompt}", b.x, b.y - 18, b.width, 0.6)
     cv2.rectangle(
         image, (b.x - 8, b.y - 8), (b.x + b.width + 8, b.y + b.height + 8), 120, 1
     )
-    for y in range(b.y + 55, b.y + b.height, 55):
+    for y in range(b.y + 52, b.y + b.height - 10, 52):
         cv2.line(image, (b.x + 10, y), (b.x + b.width - 10, y), 220, 1)
     label(
         image,

@@ -639,34 +639,34 @@
     {
       "id": "q11",
       "kind": "short_answer",
-      "prompt": "Name the process that uses light to make food.",
+      "prompt": "Explain the role of mitochondria and oxygen in aerobic cellular respiration.",
       "bbox": {
         "x": 200,
-        "y": 1580,
+        "y": 1540,
         "width": 1240,
-        "height": 65
+        "height": 105
       }
     },
     {
       "id": "q12",
       "kind": "short_answer",
-      "prompt": "Name one gas released by plants in light.",
+      "prompt": "Define osmosis and explain what happens to an animal cell placed in a hypertonic solution.",
       "bbox": {
         "x": 200,
-        "y": 1700,
+        "y": 1703,
         "width": 1240,
-        "height": 65
+        "height": 105
       }
     },
     {
       "id": "q13",
       "kind": "essay",
-      "prompt": "Explain why light is important for plant growth.",
+      "prompt": "Describe how light absorption by rhodopsin leads to hyperpolarization of a rod photoreceptor cell.",
       "bbox": {
         "x": 200,
-        "y": 1870,
+        "y": 1906,
         "width": 1240,
-        "height": 230
+        "height": 205
       }
     }
   ]

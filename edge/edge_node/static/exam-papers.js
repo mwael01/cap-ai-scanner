@@ -12,17 +12,24 @@ async function api(path, options) {
 }
 const json = (value) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
 const example = {
-  title: "VIRTUAL TEST - Science objective exam",
-  subject: "Science", class_name: "Grade 12 verification", date: "2026-11-16",
+  title: "Grade 12 STEM Assessment — Biology & Physics",
+  subject: "STEM Science", class_name: "Grade 12", date: "2026-11-29",
   questions_per_page: 4,
-  instructions: "Fill one bubble completely. These are generated verification questions.",
+  instructions: "Fill one bubble completely in Section A. Write clearly in dark pen inside each Section B box.",
   questions: [
-    { prompt: "Which process uses sunlight to make food?", choices: ["Respiration", "Photosynthesis", "Fermentation", "Digestion"], answer: "B", points: 2 },
-    { prompt: "What is the SI unit of force?", choices: ["Watt", "Joule", "Newton", "Volt"], answer: "C" },
-    { prompt: "What is the chemical formula of water?", choices: ["H2O", "CO2", "O2", "NaCl"], answer: "A" },
-    { prompt: "Which organ pumps blood?", choices: ["Lung", "Liver", "Kidney", "Heart"], answer: "D" },
-    { prompt: "Plants can release oxygen.", kind: "true_false", answer: "T" },
-    { prompt: "Mass is measured in seconds.", kind: "true_false", answer: "F", points: 2 },
+    { prompt: "Which organelle generates most ATP during aerobic cellular respiration?", choices: ["Golgi apparatus", "Mitochondrion", "Lysosome", "Ribosome"], answer: "B", points: 1 },
+    { prompt: "What is the SI unit of mechanical force?", choices: ["Watt", "Joule", "Newton", "Pascal"], answer: "C", points: 1 },
+    { prompt: "In aerobic respiration, which molecule serves as the final electron acceptor?", choices: ["Oxygen (O2)", "Carbon dioxide (CO2)", "Glucose", "Nitrogen (N2)"], answer: "A", points: 1 },
+    { prompt: "Which process describes net water diffusion across a selectively permeable membrane?", choices: ["Active transport", "Endocytosis", "Exocytosis", "Osmosis"], answer: "D", points: 1 },
+    { prompt: "Which photopigment absorbs light in human rod photoreceptor cells?", choices: ["Hemoglobin", "Rhodopsin", "Chlorophyll", "Melanin"], answer: "B", points: 1 },
+    { prompt: "What happens to cGMP levels when phosphodiesterase (PDE) is activated in a rod cell?", choices: ["cGMP is hydrolyzed and decreases", "cGMP doubles immediately", "cGMP converts into ATP", "cGMP remains unchanged"], answer: "A", points: 1 },
+    { prompt: "An animal cell placed in a hypertonic solution loses water and shrinks.", kind: "true_false", answer: "T", points: 1 },
+    { prompt: "Light absorption causes rod photoreceptor cells to depolarize.", kind: "true_false", answer: "F", points: 1 },
+  ],
+  written_questions: [
+    { kind: "short_answer", prompt: "Explain the role of mitochondria and oxygen in aerobic cellular respiration.", points: 4 },
+    { kind: "short_answer", prompt: "Define osmosis and explain what happens to an animal cell placed in a hypertonic solution.", points: 4 },
+    { kind: "essay", prompt: "Describe how light absorption by rhodopsin leads to hyperpolarization of a rod photoreceptor cell.", points: 5 },
   ],
 };
 $("definition").value = JSON.stringify(example, null, 2);

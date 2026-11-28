@@ -63,8 +63,10 @@ class Question(Schema):
 class Crop(Schema):
     id: str = Field(pattern=r"^(q[0-9]{1,3}|student_id)$")
     kind: Literal["student_id", "short_answer", "essay"]
+    page: int = Field(default=1, ge=1, le=25)
+    points: float = Field(default=1, gt=0, le=100)
     bbox: Box
-    prompt: str = Field(min_length=1, max_length=120)
+    prompt: str = Field(min_length=1, max_length=240)
 
 
 class Template(Schema):
@@ -77,7 +79,7 @@ class Template(Schema):
     dictionary: Literal["DICT_4X4_50"]
     markers: dict[str, Box]
     questions: list[Question] = Field(min_length=1, max_length=100)
-    crops: list[Crop] = Field(max_length=10)
+    crops: list[Crop] = Field(max_length=20)
     qr_zone: Box | None = None
     packet: bool = False
     page_count: int = Field(default=1, ge=1, le=25)
@@ -92,6 +94,8 @@ class Template(Schema):
             raise ValueError("Question and crop IDs must be unique")
         if any(q.page > self.page_count for q in self.questions):
             raise ValueError("Question page exceeds page count")
+        if any(c.page > self.page_count for c in self.crops):
+            raise ValueError("Crop page exceeds page count")
         boxes = list(self.markers.values()) + [q.bbox for q in self.questions]
         boxes += [c.bbox for c in self.crops]
         if self.qr_zone is not None:

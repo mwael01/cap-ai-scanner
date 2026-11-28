@@ -290,6 +290,15 @@ class PaperStore:
                         (attempt_id,),
                     )
                 }
+                crops = [
+                    {**crop, "page": p["grading"]["paper"]["page"]}
+                    for p in pages
+                    for crop in p["grading"].get("crops", [])
+                ]
+                for crop in crops:
+                    key = f"page{crop['page']}_{crop['id']}"
+                    if key in all_images and crop["id"] not in all_images:
+                        all_images[crop["id"]] = all_images[key]
                 # Existing viewers retain their default first-page preview.
                 all_images.update(
                     {
@@ -300,6 +309,7 @@ class PaperStore:
                 grading = {
                     **report["grading"],
                     "answers": answers,
+                    "crops": crops,
                     "objective_score": total,
                     "objective_max_score": maximum,
                     "objective_percentage": round(100 * total / maximum, 2),
