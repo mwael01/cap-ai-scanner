@@ -41,6 +41,17 @@ function option(value, label) {
 }
 let savedPapers = [];
 
+function selectedStudents() {
+  return [...$("paper-students").selectedOptions].map((student) => student.value);
+}
+
+function updatePrintSelection() {
+  const count = selectedStudents().length;
+  const pages = savedPapers.find((paper) => paper.id === $("paper-exam").value)?.template.page_count;
+  const pdfs = pages ? Math.ceil(count / Math.floor(50 / pages)) : 0;
+  $("print-selection").textContent = `${count} selected${pdfs ? ` · ${count * pages} pages across ${pdfs} ${pdfs === 1 ? "PDF" : "PDFs"}` : ""}`;
+}
+
 function renderKey() {
   const exam = savedPapers.find((paper) => paper.id === $("paper-exam").value);
   $("key-reason").value = "";
@@ -54,6 +65,7 @@ function renderKey() {
     label.append(select);
     return label;
   }));
+  updatePrintSelection();
 }
 
 async function refresh() {
@@ -77,8 +89,14 @@ async function refresh() {
     students.push(...batch.items);
     if (batch.items.length < 100) break;
   }
-  $("paper-students").replaceChildren(...students.filter((s) => !s.archived).map((s) => option(s.id, `${s.student_code} · ${s.name}`)));
-  if (!students.length) notice("Add students in the scanner roster before downloading personalized papers.");
+  const selectedRefs = new Set(selectedStudents());
+  const activeStudents = students.filter((student) => !student.archived);
+  $("paper-students").replaceChildren(...activeStudents.map((student) => {
+    const entry = option(student.id, `${student.student_code} · ${student.name}`);
+    entry.selected = selectedRefs.has(student.id);
+    return entry;
+  }));
+  updatePrintSelection();
   await refreshAttempts();
 }
 function examId() {
@@ -115,12 +133,12 @@ function showScan(result) {
 }
 function action(id, work) {
   $(id).addEventListener("click", async () => {
-    const buttons = [...document.querySelectorAll("button")];
-    buttons.forEach((b) => { b.disabled = true; });
+    const controls = [...document.querySelectorAll("button, #paper-exam, #paper-students")];
+    controls.forEach((control) => { control.disabled = true; });
     notice("Working…");
-    try { await work(); notice("Ready."); }
+    try { notice((await work()) || "Ready."); }
     catch (error) { notice(error.message); }
-    finally { buttons.forEach((b) => { b.disabled = false; }); }
+    finally { controls.forEach((control) => { control.disabled = false; }); }
   });
 }
 action("update-key", async () => {
@@ -136,7 +154,7 @@ action("update-key", async () => {
   $("paper-exam").value = result.exam.id;
   renderKey();
   await refreshAttempts();
-  notice(`Regraded ${result.regraded}. Needs review ${result.review_required}. Skipped ${result.skipped}. Download a fresh PDF.`);
+  return `Regraded ${result.regraded}. Needs review ${result.review_required}. Skipped ${result.skipped}. Download a fresh PDF.`;
 });
 
 action("prepare", async () => {
@@ -149,6 +167,7 @@ action("prepare", async () => {
   $("paper-exam").value = exam.id;
   renderKey();
   await refreshAttempts();
+  return "Exam saved. Select students to download their PDFs.";
 });
 action("refresh", refresh);
 action("add-student", async () => {
@@ -157,19 +176,55 @@ action("add-student", async () => {
   if (!student_code || !name) throw new Error("Enter both the school ID and student name.");
   const student = await (await api("/students/local", json({ student_code, name }))).json();
   await refresh();
-  $("paper-students").value = student.id;
+  const entry = [...$("paper-students").options].find((item) => item.value === student.id);
+  if (entry) entry.selected = true;
+  updatePrintSelection();
   $("new-student-code").value = ""; $("new-student-name").value = "";
 });
 action("refresh-attempts", refreshAttempts);
+$("paper-students").addEventListener("change", updatePrintSelection);
+$("select-students").addEventListener("click", () => {
+  for (const entry of $("paper-students").options) entry.selected = true;
+  updatePrintSelection();
+});
+$("clear-students").addEventListener("click", () => {
+  $("paper-students").selectedIndex = -1;
+  updatePrintSelection();
+});
 action("download", async () => {
-  const student_refs = [...$("paper-students").selectedOptions].map((o) => o.value);
-  if (!student_refs.length) throw new Error("Select at least one student.");
+  const refs = selectedStudents();
+  if (!refs.length) throw new Error("Select at least one student.");
   const id = examId();
-  const response = await api(`/papers/local/${id}/pdf`, json({ student_refs }));
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement("a"); link.href = url; link.download = `exam-${id.slice(0, 12)}.pdf`;
-  document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const exam = savedPapers.find((paper) => paper.id === id);
+  const studentsPerBatch = Math.floor(50 / exam.template.page_count);
+  const batches = Math.ceil(refs.length / studentsPerBatch);
+  const downloads = $("pdf-downloads");
+  for (const link of downloads.querySelectorAll("a")) URL.revokeObjectURL(link.href);
+  downloads.replaceChildren();
+  let ready = 0;
+  try {
+    for (let start = 0; start < refs.length; start += studentsPerBatch) {
+      const student_refs = refs.slice(start, start + studentsPerBatch);
+      const batch = start / studentsPerBatch + 1;
+      notice(`Generating PDF ${batch} of ${batches}. ${ready} students ready to download.`);
+      const response = await api(`/papers/local/${id}/pdf`, json({ student_refs }));
+      const exportId = response.headers.get("X-Storage-Path")?.split("/").pop()?.slice(0, 12);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = `exam-${id.slice(0, 12)}-${exportId || batch}.pdf`;
+      const studentLabel = student_refs.length === 1 ? "student" : "students";
+      const pages = student_refs.length * exam.template.page_count;
+      link.textContent = `Download PDF ${batch} · ${student_refs.length} ${studentLabel} · ${pages} ${pages === 1 ? "page" : "pages"}`;
+      const item = document.createElement("li");
+      item.append(link);
+      downloads.append(item);
+      ready += student_refs.length;
+      if (batches === 1) link.click();
+    }
+  } catch (error) {
+    throw new Error(`${ready} of ${refs.length} students ready to download. ${error.message}`);
+  }
+  return `${batches} ${batches === 1 ? "PDF" : "PDFs"} ready for ${ready} students.`;
 });
 action("capture", async () => {
   showScan(await (await api("/grade", json({ exam_id: examId() }))).json());

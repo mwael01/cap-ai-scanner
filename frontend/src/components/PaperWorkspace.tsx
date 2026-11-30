@@ -33,10 +33,24 @@ const EXAMPLE = JSON.stringify(
         points: 1,
       },
     ],
+    written_questions: [
+      {
+        kind: 'short_answer',
+        prompt: 'A 2 kg object accelerates at 3 m/s². Calculate the net force and show your work.',
+        points: 4,
+      },
+      {
+        kind: 'essay',
+        prompt: 'Explain how mass and net force affect acceleration. Use an example to support your answer.',
+        points: 5,
+      },
+    ],
   },
   null,
   2,
 );
+
+type SavedPdf = { path: string; pages?: number; students?: number };
 
 export function PaperWorkspace({
   dataset,
@@ -46,13 +60,15 @@ export function PaperWorkspace({
   onRefresh: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<ScannerStatus | null>(null);
+  const [statusError, setStatusError] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [definition, setDefinition] = useState(EXAMPLE);
-  const [examId, setExamId] = useState('');
+  const [examId, setExamId] = useState<string | null>(null);
   const [students, setStudents] = useState<string[]>([]);
   const [file, setFile] = useState<File | null>(null);
-  const [pdfs, setPdfs] = useState<{ name: string; path: string }[]>([]);
+  const [listedPdfs, setListedPdfs] = useState<SavedPdf[]>([]);
+  const [generatedPdfs, setGeneratedPdfs] = useState<SavedPdf[]>([]);
   const [message, setMessage] = useState('');
   const [lastJob, setLastJob] = useState('');
   const [conflicts, setConflicts] = useState<
@@ -93,14 +109,12 @@ export function PaperWorkspace({
         const next = await readScannerStatus();
         if (alive) {
           setStatus(next);
-          setError(null);
+          setStatusError(false);
         }
       } catch {
         if (alive) {
           setStatus(null);
-          setError(
-            'Scanner status is unavailable. Cloud records and saved PDFs remain accessible.',
-          );
+          setStatusError(true);
         }
       }
     }
@@ -111,14 +125,26 @@ export function PaperWorkspace({
       clearInterval(timer);
     };
   }, []);
-  const selectedExam = papers.find((exam) => exam.id === examId)?.id || currentPapers[0]?.id || '';
+  const selectedExam = examId === null
+    ? currentPapers[0]?.id ?? ''
+    : papers.find((exam) => exam.id === examId)?.id ?? '';
   const currentPaper = currentPapers.find((exam) => exam.id === selectedExam);
   const historical = Boolean(selectedExam && !currentPaper);
+  const activeStudents = dataset.students.filter((student) => !student.archived);
+  const selectedRefs = new Set(students);
+  const selectedStudents = activeStudents.filter((student) => selectedRefs.has(student.id));
+  const pageCount = Number(currentPaper?.template_json.page_count ?? 1);
+  const studentsPerBatch = Math.floor(50 / pageCount);
+  const batchCount = Math.ceil(selectedStudents.length / studentsPerBatch);
+  const generatedPaths = new Set(generatedPdfs.map((pdf) => pdf.path));
+  const savedPdfs = [
+    ...generatedPdfs,
+    ...listedPdfs.filter((pdf) => !generatedPaths.has(pdf.path)),
+  ].filter((pdf) => pdf.path.startsWith(`papers/${selectedExam}/`));
   const questions = (currentPaper?.template_json.questions || []) as { id: string; prompt: string; options: { label: string; text: string }[] }[];
   const answerKey = { ...currentPaper?.answer_key_json, ...keyDraft };
   useEffect(() => {
     let alive = true;
-    setPdfs([]);
     if (!selectedExam || !supabase) return;
     async function load() {
       const { data, error: listError } = await supabase!.storage
@@ -132,17 +158,15 @@ export function PaperWorkspace({
         setError(listError.message);
         return;
       }
-      setPdfs(
-        (data || [])
-          .filter((item) => item.name.endsWith('.pdf'))
-          .map((item) => ({ name: item.name, path: `papers/${selectedExam}/${item.name}` })),
-      );
+      setListedPdfs((data || [])
+        .filter((item) => item.name.endsWith('.pdf'))
+        .map((item) => ({ path: `papers/${selectedExam}/${item.name}` })));
     }
     void load();
     return () => {
       alive = false;
     };
-  }, [selectedExam, dataset.exams]);
+  }, [selectedExam]);
   async function action(work: () => Promise<void>) {
     setBusy(true);
     setMessage('Waiting for the scanner…');
@@ -263,13 +287,17 @@ export function PaperWorkspace({
             {error}
           </p>
         )}
+        {statusError && (
+          <p className="text-sm text-slate-600">Scanner status is unavailable. Saved PDFs remain accessible.</p>
+        )}
         <details>
           <summary className="cursor-pointer text-sm font-medium">
             Prepare a new paper from questions
           </summary>
           <p className="my-2 text-xs text-slate-600">
             Edit the sample definition or import a JSON file. Use four choices for MCQ, or kind
-            “true_false”. Up to four questions fit on each page.
+            “true_false”. Up to four objective questions fit on each page. Add optional
+            “written_questions” with kind “short_answer” or “essay” for lined response pages.
           </p>
           <Input
             aria-label="Import paper definition"
@@ -277,7 +305,14 @@ export function PaperWorkspace({
             accept=".json,application/json"
             onChange={async (event) => {
               const selected = event.target.files?.[0];
-              if (selected) setDefinition(await selected.text());
+              if (!selected) return;
+              setError(null);
+              try {
+                if (selected.size > 1024 * 1024) throw new Error('Exam definitions must be under 1 MiB.');
+                setDefinition(JSON.stringify(JSON.parse(await selected.text()), null, 2));
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Could not load exam definition');
+              }
             }}
           />
           <Textarea
@@ -290,7 +325,7 @@ export function PaperWorkspace({
             disabled={busy || !online}
             onClick={() =>
               void action(async () => {
-                const paper = await requestScanner<{ id: string }>(
+                const paper = await requestScanner<{ id: string; cloud_synced: boolean }>(
                   'prepare_paper',
                   { ...JSON.parse(definition), subject_ref: subject || null,
                     due_at: dueAt ? new Date(dueAt).toISOString() : null },
@@ -298,7 +333,12 @@ export function PaperWorkspace({
                   setLastJob,
                 );
                 setExamId(paper.id);
-                setMessage('Paper saved on the Pi and synchronized. Select students to export it.');
+                setKeyDraft({});
+                setReason('');
+                setScanResult(null);
+                setMessage(paper.cloud_synced
+                  ? 'Paper saved. Select students below to generate their PDFs.'
+                  : 'Paper saved on the Pi. It will appear here once synchronized.');
               })
             }
           >
@@ -336,6 +376,7 @@ export function PaperWorkspace({
             Saved paper
             <Select
               aria-label="Saved paper"
+              disabled={busy}
               value={selectedExam}
               onChange={(event) => {
                 setExamId(event.target.value);
@@ -356,6 +397,7 @@ export function PaperWorkspace({
             Students for personalized PDFs
             <select
               aria-label="Students for PDF"
+              disabled={busy}
               multiple
               className="min-h-28 w-full rounded border border-slate-200 p-2 text-sm"
               value={students}
@@ -363,9 +405,7 @@ export function PaperWorkspace({
                 setStudents(Array.from(event.target.selectedOptions, (option) => option.value))
               }
             >
-              {dataset.students
-                .filter((student) => !student.archived)
-                .map((student) => (
+              {activeStudents.map((student) => (
                   <option key={student.id} value={student.id}>
                     {student.student_code} · {student.name}
                   </option>
@@ -373,44 +413,69 @@ export function PaperWorkspace({
             </select>
           </label>
         </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Button type="button" size="sm" variant="outline" disabled={busy || !activeStudents.length}
+            onClick={() => setStudents(activeStudents.map((student) => student.id))}>
+            Select all students
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || !students.length}
+            onClick={() => setStudents([])}>
+            Clear selection
+          </Button>
+          <span>
+            {selectedStudents.length} selected
+            {currentPaper && batchCount > 0 && (
+              <> · {pageCount * selectedStudents.length} pages across {batchCount} {batchCount === 1 ? 'PDF' : 'PDFs'}</>
+            )}
+          </span>
+        </div>
         <Button
-          disabled={busy || !online || historical || !selectedExam || !students.length}
+          disabled={busy || !online || !currentPaper || !selectedStudents.length || studentsPerBatch < 1}
           onClick={() =>
             void action(async () => {
-              const result = await requestScanner<{ storage_path: string; pages: number }>(
-                'export_pdf',
-                { exam_id: selectedExam, student_refs: students },
-                undefined,
-                setLastJob,
-              );
-              setPdfs((previous) => [
-                { name: result.storage_path.split('/').pop()!, path: result.storage_path },
-                ...previous.filter((item) => item.path !== result.storage_path),
-              ]);
-              setMessage(`PDF ready: ${result.pages} page(s). Download it below.`);
+              for (let start = 0; start < selectedStudents.length; start += studentsPerBatch) {
+                const batch = selectedStudents.slice(start, start + studentsPerBatch);
+                const batchNumber = start / studentsPerBatch + 1;
+                setMessage(`Generating PDF ${batchNumber} of ${batchCount}. ${start} students ready to download.`);
+                const result = await requestScanner<{ storage_path: string; pages: number }>(
+                  'export_pdf',
+                  { exam_id: selectedExam, student_refs: batch.map((student) => student.id) },
+                  undefined,
+                  setLastJob,
+                );
+                setGeneratedPdfs((previous) => [
+                  ...previous.filter((item) => item.path !== result.storage_path),
+                  { path: result.storage_path, pages: result.pages, students: batch.length },
+                ]);
+              }
+              setMessage(`${batchCount} ${batchCount === 1 ? 'PDF' : 'PDFs'} ready for ${selectedStudents.length} students. Download below.`);
             })
           }
         >
           Generate student PDFs
         </Button>
         <div className="space-y-1 text-sm">
-          <p className="font-medium">Saved PDF downloads {pdfs.length ? `(${pdfs.length})` : ''}</p>
-          {pdfs.length === 0 && (
+          <p className="font-medium">Saved PDF downloads {savedPdfs.length ? `(${savedPdfs.length})` : ''}</p>
+          {savedPdfs.length === 0 && (
             <p className="text-xs text-slate-500">
               PDFs appear here after upload, and remain available while the scanner is offline.
             </p>
           )}
-          {pdfs.map((pdf, index) => (
-            <a
-              key={pdf.path}
-              className="block text-indigo-700 underline"
-              href={`${getStoragePublicUrl(pdf.path)}?download=exam-${selectedExam.slice(0, 8)}.pdf`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Download PDF {index + 1} · {pdf.name.slice(0, 12)}
-            </a>
-          ))}
+          {savedPdfs.map((pdf) => {
+            const exportId = pdf.path.split('/').pop()!.slice(0, 12);
+            return (
+              <a
+                key={pdf.path}
+                className="block text-indigo-700 underline"
+                href={`${getStoragePublicUrl(pdf.path)}?download=exam-${selectedExam.slice(0, 8)}-${exportId}.pdf`}
+              >
+                Download PDF · {exportId}
+                {pdf.students && (
+                  <> · {pdf.students} {pdf.students === 1 ? 'student' : 'students'} · {pdf.pages} {pdf.pages === 1 ? 'page' : 'pages'}</>
+                )}
+              </a>
+            );
+          })}
         </div>
         <div className="border-t border-slate-200 pt-3 space-y-2">
           <label className="text-sm">

@@ -42,13 +42,17 @@
     <button id="refresh" type="button">Refresh exams and roster</button>
     <label for="paper-students">Students (select one or more)</label>
     <select id="paper-students" multiple size="8" style="width:100%"></select>
+    <button id="select-students" type="button">Select all students</button>
+    <button id="clear-students" type="button">Clear selection</button>
+    <span id="print-selection"></span>
     <div class="inline-form">
       <label>School ID <input id="new-student-code" maxlength="64" autocomplete="off"></label>
       <label>Student name <input id="new-student-name" maxlength="160" autocomplete="off"></label>
       <button id="add-student" type="button">Add roster student</button>
     </div>
     <button id="download" type="button">Download A4 exam PDF</button>
-    <p>At most 50 pages per download. Print A4, actual size (100%), without extra margins. Each download creates a new printed attempt; keep pages from the same copy together.</p>
+    <p>Selections over 50 pages are split into PDFs, keeping each student's pages together. Print A4 at actual size (100%). Generating a new PDF creates a new printed copy for each selected student.</p>
+    <ul id="pdf-downloads" class="compact-list"></ul>
   </section>
   <section class="peripherals-section" aria-labelledby="scan-heading">
     <h2 id="scan-heading">3. Scan and grade locally</h2>

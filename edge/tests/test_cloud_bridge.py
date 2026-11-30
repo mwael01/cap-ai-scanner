@@ -3,6 +3,7 @@
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import test_sync
 from fastapi.testclient import TestClient
@@ -130,22 +131,35 @@ class BridgeTests(unittest.TestCase):
     def test_pdf_is_retained_locally_and_in_cloud(self):
         from edge_node.student_models import StudentCreate
 
-        uid = self.queue()
-        self.bridge.tick()
-        exam_id = self.result(uid)["data"]["id"]
-        student = self.store.create_student(
-            StudentCreate(student_code="PDF-1", name="PDF Student")
+        definition = (
+            Path(__file__).resolve().parents[2]
+            / "templates/exams/stem-capstone-exam.json"
         )
+        uid = self.queue(payload=json.loads(definition.read_text(encoding="utf-8")))
+        self.bridge.tick()
+        paper = self.result(uid)
+        self.assertTrue(paper["ok"], paper)
+        exam_id = paper["data"]["id"]
+        self.assertEqual(paper["data"]["template"]["page_count"], 3)
+        self.assertEqual(len(paper["data"]["template"]["crops"]), 3)
+        students = [
+            self.store.create_student(
+                StudentCreate(student_code=f"PDF-{i}", name=f"PDF Student {i}")
+            )
+            for i in (1, 2)
+        ]
         uid = self.queue(
             uid="b" * 32,
             operation="export_pdf",
-            payload={"exam_id": exam_id, "student_refs": [student["id"]]},
+            payload={"exam_id": exam_id, "student_refs": [s["id"] for s in students]},
         )
         self.bridge.tick()
         result = self.result(uid)
         self.assertTrue(result["ok"], result)
         path = result["data"]["storage_path"]
+        self.assertEqual(result["data"]["pages"], 6)
         self.assertTrue(self.fake.bucket_objects[path].startswith(b"%PDF"))
+        self.assertIn(b"/Type /Pages /Count 6", self.fake.bucket_objects[path])
         self.assertEqual(self.store.pdf_export(path), self.fake.bucket_objects[path])
         self.assertEqual(self.store.pending_pdf_exports(), [])
 

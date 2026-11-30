@@ -113,6 +113,10 @@ def render_paper(
     pixels[zone.slices()] = encode_qr(payload.upper(), zone.width, integer_modules=True)
     image = Image.fromarray(pixels)
     draw = ImageDraw.Draw(image)
+    page_questions = [q for q in template.questions if q.page == page]
+    page_crops = [c for c in template.crops if c.page == page]
+    first_card_top = min((q.bbox.y for q in page_questions), default=634)
+    section_y = min(588, first_card_top - 46)
 
     # Top academic header band (safely centered between top ArUco markers 0 and 1).
     draw.rectangle((232, 76, 1422, 84), fill=25)
@@ -130,7 +134,11 @@ def render_paper(
 
     # Student and metadata card (40 px white quiet zone to the left of QR zone).
     draw.rounded_rectangle(
-        (180, 230, 1130, 550), radius=14, fill=248, outline=140, width=2
+        (180, 230, 1130, min(550, section_y - 12)),
+        radius=14,
+        fill=248,
+        outline=140,
+        width=2,
     )
     draw_text(draw, "STUDENT NAME", 204, 243, 620, size=15, fill=100)
     draw_text(draw, student["name"], 204, 264, 640, size=30, fill=15)
@@ -174,18 +182,16 @@ def render_paper(
         anchor="mm",
     )
 
-    page_questions = [q for q in template.questions if q.page == page]
-    page_crops = [c for c in template.crops if c.page == page]
-
     # Section banner above question cards.
     section_title = (
         "SECTION A  ·  OBJECTIVE QUESTIONS (FILL ONE BUBBLE COMPLETELY)"
         if page_questions
         else "SECTION B  ·  WRITTEN RESPONSES (WRITE CLEARLY IN DARK PEN)"
     )
-    draw.rectangle((180, 588, 190, 616), fill=25)
-    draw_text(draw, section_title, 204, 588, 1256, size=21, fill=25)
-    draw.line((180, 622, 1460, 622), fill=165, width=1)
+    draw.rectangle((180, section_y, 190, section_y + 28), fill=25)
+    draw_text(draw, section_title, 204, section_y, 926, size=21, fill=25)
+    divider_end = 1130 if section_y + 34 <= zone.y + zone.height + 24 else 1460
+    draw.line((180, section_y + 34, divider_end, section_y + 34), fill=165, width=1)
 
     # Objective question cards (preserve pure white bubble interiors for OMR).
     for q in page_questions:

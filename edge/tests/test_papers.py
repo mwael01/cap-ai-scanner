@@ -391,6 +391,20 @@ class PaperTests(unittest.TestCase):
             self.assertIsNotNone(crop_img)
             self.assertGreater(len(crop_img), 1000)
 
+    def test_new_style_section_fits_above_saved_question_coordinates(self):
+        first = self.template.questions[0]
+        earlier_question = first.model_copy(
+            update={"bbox": first.bbox.model_copy(update={"y": 580})}
+        )
+        template = self.template.model_copy(
+            update={"questions": [earlier_question, *self.template.questions[1:]]}
+        )
+        pixels = render_paper(template, self.exam["id"], self.other, self.attempt, 1)
+        self.assertEqual(pixels[540, 185], 25)
+        self.assertEqual(pixels[568, 400], 165)
+        identity = read_identity(pixels, template)
+        self.assertEqual(identity["student_ref"], self.other["id"])
+
 
 if __name__ == "__main__":
     unittest.main()
