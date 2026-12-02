@@ -620,6 +620,101 @@ class PaperTests(unittest.TestCase):
         identity = read_identity(pixels, template)
         self.assertEqual(identity["student_ref"], self.other["id"])
 
+    def test_packet_omr_handles_shifted_pencil_fills_and_draws_selected_boxes(self):
+        import cv2
+        import numpy as np
+
+        page_questions = [q for q in self.template.questions if q.page == 1]
+        # Render blank page 1 on dim ~185 gray paper and draw medium-pencil marks
+        # (gray=125) plus a 7px upward shift on the question region to mirror real
+        # curved-paper camera scans.
+        pixels = render_paper(
+            self.template, self.exam["id"], self.student, self.attempt, 1, {}
+        )
+        # Shift question band up 7 px while keeping corner markers and QR fixed.
+        shifted = pixels.copy()
+        shifted[573:2053, 170:1470] = pixels[580:2060, 170:1470]
+        shifted[2053:2060, 170:1470] = 255
+        # Scale brightness down to simulate indoor lighting (~185 paper white).
+        dimmed = np.clip(shifted.astype(np.float32) * 0.74, 0, 255).astype(np.uint8)
+        # Fill q1/q3/q4 correctly and q2 wrongly using medium pencil gray=118.
+        chosen = {
+            page_questions[0].id: self.exam["answer_key"][page_questions[0].id],
+            page_questions[1].id: next(
+                o.label
+                for o in page_questions[1].options
+                if o.label != self.exam["answer_key"][page_questions[1].id]
+            ),
+            page_questions[2].id: self.exam["answer_key"][page_questions[2].id],
+            page_questions[3].id: self.exam["answer_key"][page_questions[3].id],
+        }
+        for q in page_questions:
+            opt = next(o for o in q.options if o.label == chosen[q.id])
+            cx = opt.outline.x + opt.outline.width // 2
+            cy = opt.outline.y + opt.outline.height // 2 - 7
+            cv2.circle(dimmed, (cx, cy), 14, 118, -1, cv2.LINE_AA)
+
+        data = jpeg(camera_frame(dimmed, skewed=False))
+        inspection = inspect_quality(data, self.settings)
+        self.assertTrue(inspection.report.accepted, inspection.report)
+        graded = grade_sheet(
+            data,
+            self.template,
+            self.exam["answer_key"],
+            inspection,
+            expected_exam_id=self.exam["id"],
+        )
+        self.assertFalse(graded.report["needs_review"])
+        self.assertEqual(
+            [a["status"] for a in graded.report["answers"]],
+            ["correct", "incorrect", "correct", "correct"],
+        )
+        self.assertEqual(
+            [a["selected"] for a in graded.report["answers"]],
+            [chosen[q.id] for q in page_questions],
+        )
+
+        # Verify distinguishable selected-option boxes (green on Q1 selected,
+        # red on Q2 selected, blue on Q2 expected key).
+        annotated = cv2.imdecode(
+            np.frombuffer(graded.images["annotated"], np.uint8), cv2.IMREAD_COLOR
+        )
+        q1_sel = next(
+            o
+            for o in graded.report["answers"][0]["options"]
+            if o["label"] == chosen["q1"]
+        )["bbox"]
+        q1_border = annotated[
+            q1_sel["y"] - 7, q1_sel["x"] : q1_sel["x"] + q1_sel["width"]
+        ]
+        self.assertGreater(
+            int(q1_border[:, 1].mean()), int(q1_border[:, 2].mean()) + 60
+        )
+
+        q2_sel = next(
+            o
+            for o in graded.report["answers"][1]["options"]
+            if o["label"] == chosen["q2"]
+        )["bbox"]
+        q2_border = annotated[
+            q2_sel["y"] - 7, q2_sel["x"] : q2_sel["x"] + q2_sel["width"]
+        ]
+        self.assertGreater(
+            int(q2_border[:, 2].mean()), int(q2_border[:, 1].mean()) + 80
+        )
+
+        q2_key = next(
+            o
+            for o in graded.report["answers"][1]["options"]
+            if o["label"] == self.exam["answer_key"]["q2"]
+        )["bbox"]
+        key_border = annotated[
+            q2_key["y"] - 5, q2_key["x"] : q2_key["x"] + q2_key["width"]
+        ]
+        self.assertGreater(
+            int(key_border[:, 0].mean()), int(key_border[:, 2].mean()) + 80
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
