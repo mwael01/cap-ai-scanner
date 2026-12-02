@@ -309,7 +309,6 @@ def create_app(
                 template, answer_key, exam = app.state.store.resolve_exam(
                     grading_request
                 )
-                calibration = calibration_store.for_grading()
                 if grading_request.student_ref:
                     app.state.store.student(grading_request.student_ref, active=True)
                 app.state.store.require_capacity()
@@ -433,6 +432,11 @@ def create_app(
                         headers=headers,
                     )
                 if grading_request is not None:
+                    calibration = (
+                        None
+                        if image.camera_mode == "upload"
+                        else calibration_store.for_grading()
+                    )
                     graded = grade_sheet(
                         image.jpeg,
                         template,
@@ -473,6 +477,7 @@ def create_app(
                         )
                     else:
                         app.state.store.save(report, graded.images, exam)
+                    app.state.sync_worker.request_sync()
                     persistence_ms = round(
                         (perf_counter() - persistence_started) * 1000, 2
                     )
@@ -495,6 +500,11 @@ def create_app(
                             f"Pages {len(report['paper_status']['received_pages'])}"
                             f"/{template.page_count} - pending"
                         )
+                    elif any(
+                        c["status"] == "pending_heavy_ai"
+                        for c in report["grading"]["crops"]
+                    ):
+                        breakdown = f"Local {score:g}/{max_score:g} - AI pending"
                     st_id = identity.get("school_id") or grading_request.student_id
                     app.state.display.show_accepted(
                         student_name=str(student_name),
@@ -717,8 +727,12 @@ def create_app(
             width, height = jpeg_dimensions(bytes(data))
         except CameraError as exc:
             raise HTTPException(422, str(exc)) from exc
-        if width * height > 12_000_000 or min(width, height) < 480:
-            raise HTTPException(422, "Use a JPEG between 480px and 12 megapixels")
+        if (
+            width * height > 12_000_000
+            or min(width, height) < 480
+            or max(width, height) < 640
+        ):
+            raise HTTPException(422, "Use a JPEG of at least 640x480 and at most 12 MP")
         from starlette.concurrency import run_in_threadpool
 
         return await run_in_threadpool(

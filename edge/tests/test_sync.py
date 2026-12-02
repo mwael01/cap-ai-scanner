@@ -6,6 +6,8 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -153,6 +155,44 @@ class SyncWorkerTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.worker.close()
         self._tmp.cleanup()
+
+    def test_saving_a_score_wakes_the_background_sync_worker(self) -> None:
+        settings = self.settings.model_copy(
+            update={"sync_enabled": True, "sync_interval_s": 3600}
+        )
+        app = create_app(settings, hardware_outputs=False)
+        worker = SyncWorker(app.state.store, settings, client=self.fake)
+        app.state.sync_worker = worker
+        cycle_complete = Event()
+        sync_once = worker.sync_once
+
+        def observed_cycle() -> dict:
+            result = sync_once()
+            cycle_complete.set()
+            return result
+
+        with patch.object(worker, "sync_once", side_effect=observed_cycle):
+            with TestClient(app) as client:
+                self.assertTrue(cycle_complete.wait(5))
+                cycle_complete.clear()
+                response = client.post(
+                    "/grade?sample=demo-perfect", json={"template_id": "demo-v1"}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(cycle_complete.wait(5))
+                saved = response.json()
+                remote = self.fake.tables["submissions"][saved["capture_id"]]
+                self.assertEqual(
+                    remote["objective_score"], saved["grading"]["objective_score"]
+                )
+                self.assertIn(
+                    remote["active_grading_revision_ref"],
+                    self.fake.tables["grading_revisions"],
+                )
+                self.assertEqual(
+                    client.get("/submissions/local").json()["items"][0]["sync_status"],
+                    "synced",
+                )
 
     def test_dependency_ordered_push_and_idempotent_retry(self) -> None:
         app = create_app(self.settings)

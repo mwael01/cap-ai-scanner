@@ -48,7 +48,9 @@ def page_quad(
 ) -> np.ndarray | None:
     """Require one of each ID, a convex clockwise template, and useful page area."""
     counts = Counter(ids)
-    if any(counts[item] != 1 for item in EXPECTED_IDS):
+    if any(counts[item] != 1 for item in EXPECTED_IDS) or any(
+        count > 1 for count in counts.values()
+    ):
         return None
     centers = {
         marker_id: points.reshape(4, 2).mean(axis=0)
@@ -107,16 +109,23 @@ def page_lighting(gray: np.ndarray, quad: np.ndarray) -> tuple[float, float]:
     return mean, float(np.std(levels) / max(mean, 1.0))
 
 
-def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
-    """Bound analysis to 1296x972 while keeping native USB frame coordinates."""
-    width, height = jpeg_dimensions(jpeg)
-    if width < 640 or height < 480 or width * height > 4096 * 3072:
+def marker_frame(
+    jpeg: bytes, width: int, height: int
+) -> tuple[np.ndarray, tuple[np.ndarray, ...], list[int]]:
+    """Use the same bounded ArUco input for auto-capture and final quality."""
+    if (
+        min(width, height) < 480
+        or max(width, height) < 640
+        or width * height > 4096 * 3072
+    ):
         raise CameraError("Quality checks require a 640x480 to 12MP capture.")
     try:
         reduction = 2 if width > 1296 or height > 972 else 1
+        mode = (
+            cv2.IMREAD_REDUCED_GRAYSCALE_2 if reduction == 2 else cv2.IMREAD_GRAYSCALE
+        )
         gray = cv2.imdecode(
-            np.frombuffer(jpeg, dtype=np.uint8),
-            cv2.IMREAD_REDUCED_GRAYSCALE_2 if reduction == 2 else cv2.IMREAD_GRAYSCALE,
+            np.frombuffer(jpeg, dtype=np.uint8), mode | cv2.IMREAD_IGNORE_ORIENTATION
         )
         if gray is None:
             raise CameraError("JPEG pixels could not be decoded for quality checks.")
@@ -130,6 +139,16 @@ def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
         )
         corners, marker_ids, _ = detector.detectMarkers(gray)
         ids = [] if marker_ids is None else marker_ids.flatten().tolist()
+    except cv2.error as exc:
+        raise CameraError("OpenCV could not inspect the captured JPEG.") from exc
+    return gray, corners, ids
+
+
+def inspect_quality(jpeg: bytes, settings: Settings) -> QualityInspection:
+    """Bound analysis to 1296x972 while keeping native USB frame coordinates."""
+    width, height = jpeg_dimensions(jpeg)
+    gray, corners, ids = marker_frame(jpeg, width, height)
+    try:
         quad = page_quad(corners, ids, gray.shape)
         sharpness = page_sharpness(gray, quad)
         brightness, illumination_cv = (

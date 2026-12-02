@@ -22,7 +22,12 @@ from edge_node.student_models import (
     WithdrawRequest,
     utc_now,
 )
-from edge_node.student_schema import encode, initial_revision, objective_definitions
+from edge_node.student_schema import (
+    encode,
+    initial_revision,
+    objective_definitions,
+    paper_question_definitions,
+)
 
 TABLES = {
     "students": "local_students",
@@ -32,6 +37,12 @@ TABLES = {
     "assignments": "local_exam_assignments",
     "submissions": "local_submissions",
 }
+
+
+def exam_question_definitions(row: sqlite3.Row) -> list[dict]:
+    return paper_question_definitions(
+        json.loads(row["template_json"]), json.loads(row["active_questions_json"])
+    )
 
 
 def fetch(db: sqlite3.Connection, kind: str, ref: str, *, active: bool = False) -> dict:
@@ -276,12 +287,12 @@ assessment_ref=?
             ).fetchone()[0]
             old = db.execute(
                 """
-SELECT active_questions_json FROM local_exams WHERE assessment_ref=?
+SELECT template_json, active_questions_json FROM local_exams WHERE assessment_ref=?
 ORDER BY version_number DESC LIMIT 1
 """,
                 (assessment_ref,),
             ).fetchone()
-            old_max = sum(q["max_points"] for q in json.loads(old[0]))
+            old_max = sum(q["max_points"] for q in exam_question_definitions(old))
             new_max = sum(q["max_points"] for q in definitions)
             if abs(old_max - new_max) > 1e-9:
                 if not exam.get("allow_points_change"):
@@ -413,9 +424,7 @@ DESC LIMIT 1
 """,
                 (assessment_ref,),
             ).fetchone()
-            maximum = sum(
-                q["max_points"] for q in json.loads(latest["active_questions_json"])
-            )
+            maximum = sum(q["max_points"] for q in exam_question_definitions(latest))
             targets = {ref: set() for ref in request.student_refs}
             for group in request.class_refs:
                 fetch(db, "classes", group, active=True)
@@ -534,16 +543,15 @@ assigned_at, id
         fetch(db, "students", student_ref, active=True)
         exam = db.execute(
             """
-SELECT e.assessment_ref, latest.active_questions_json FROM local_exams e
+SELECT e.assessment_ref, latest.template_json, latest.active_questions_json
+FROM local_exams e
 JOIN local_exams latest ON latest.id=(SELECT id FROM local_exams
 WHERE assessment_ref=e.assessment_ref ORDER BY version_number DESC LIMIT 1)
 WHERE e.id=?
 """,
             (submission["exam_id"],),
         ).fetchone()
-        maximum = sum(
-            q["max_points"] for q in json.loads(exam["active_questions_json"])
-        )
+        maximum = sum(q["max_points"] for q in exam_question_definitions(exam))
         assignment = StudentStore._assignment(
             db,
             student_ref,
@@ -668,7 +676,7 @@ created_at, id
                 raise StudentError(
                     "Review exam version must belong to the same logical assessment"
                 )
-            questions = json.loads(exam["active_questions_json"])
+            questions = exam_question_definitions(exam)
             ids = {q["id"] for q in questions}
             if set(request.scores) != ids or not set(request.feedback) <= ids:
                 raise StudentError(

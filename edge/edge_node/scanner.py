@@ -27,7 +27,7 @@ from edge_node.config import Settings
 from edge_node.layout import GradeRequest, Schema
 from edge_node.local_store import StorageError
 from edge_node.paper_gate import PaperGate
-from edge_node.quality import page_quad
+from edge_node.quality import marker_frame, page_quad
 
 
 class ScannerOptions(Schema):
@@ -113,7 +113,27 @@ class Scanner:
         # Push compact rows. Full grading details are fetched only on demand.
         for job in summary["jobs"]:
             result = job.get("result") or {}
-            job["score"] = result.get("grading", {}).get("objective_score")
+            grading = result.get("grading", {})
+            job["score"] = grading.get("objective_score")
+            job["score_max"] = grading.get("objective_max_score")
+            job["exam_id"] = job["metadata"].get("exam_id")
+            job["annotated_url"] = result.get("images", {}).get("annotated")
+            paper = result.get("paper_status")
+            if paper:
+                job["annotated_url"] = result.get("images", {}).get(
+                    f"page{paper['page']}_annotated", job["annotated_url"]
+                )
+            if result.get("quality", {}).get("guidance"):
+                job["detail"] = " ".join(result["quality"]["guidance"])
+            if paper and not paper["complete"]:
+                missing = ", ".join(map(str, paper["missing_pages"]))
+                job["grading_note"] = f"Page {paper['page']} saved. Missing {missing}"
+            elif any(
+                c["status"] == "pending_heavy_ai" for c in grading.get("crops", [])
+            ):
+                job["grading_note"] = "Written grading pending"
+            elif grading.get("needs_review"):
+                job["grading_note"] = "Teacher review required"
             job["quality_accepted"] = result.get("quality", {}).get("accepted")
             job["report_url"] = f"/scanner/jobs/{job['id']}"
             job.pop("metadata")
@@ -174,7 +194,8 @@ class Scanner:
                     continue
                 last_sequence = sequence
                 gray = cv2.imdecode(
-                    np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8
+                    np.frombuffer(data, np.uint8),
+                    cv2.IMREAD_REDUCED_GRAYSCALE_8 | cv2.IMREAD_IGNORE_ORIENTATION,
                 )
                 if gray is None:
                     raise CameraError("Could not decode motion thumbnail.")
@@ -182,27 +203,21 @@ class Scanner:
                 decision = self.gate.update(gray, monotonic())
                 if previous_latch != self.gate.latched:
                     self.queue.set_setting("paper_latched", self.gate.latched)
-                self.set_phase(decision.phase)
+                if decision.phase != "markers_missing":
+                    self.set_phase(decision.phase)
                 if not decision.confirm_markers:
                     continue
                 # Only a stationary, plausible paper candidate reaches ArUco work.
-                marker_gray = cv2.imdecode(
-                    np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_2
-                )
-                detector = cv2.aruco.ArucoDetector(
-                    cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-                )
-                corners, marker_ids, _ = detector.detectMarkers(marker_gray)
-                ids = [] if marker_ids is None else marker_ids.flatten().tolist()
+                width, height = jpeg_dimensions(data)
+                marker_gray, corners, ids = marker_frame(data, width, height)
                 if page_quad(corners, ids, marker_gray.shape) is None:
                     self.gate.missing_markers()
                     self.set_phase(
                         "markers_missing",
-                        "Keep printed ArUco IDs 0–3 visible. Move the sheet to retry.",
+                        "Keep one sheet in view with all four ArUco markers visible.",
                     )
                     continue
                 self.queue.require_capacity()
-                width, height = jpeg_dimensions(data)
                 image = CapturedImage(data, width, height, 0, False, "usb")
                 # Snapshot exactly the full-resolution frame whose corners passed.
                 options = self.options
@@ -295,7 +310,7 @@ def install_scanner(
 
     @app.post("/scanner/config")
     def configure(options: ScannerOptions) -> JSONResponse:
-        if options.exam_id:
+        if options.enabled and options.exam_id:
             app.state.store.resolve_exam(GradeRequest(exam_id=options.exam_id))
         try:
             scanner.configure(options)

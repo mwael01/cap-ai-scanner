@@ -12,7 +12,7 @@ from pydantic import Field, ValidationError, model_validator
 from edge_node.camera import CameraError
 from edge_node.layout import Schema, Template
 from edge_node.quality import QualityInspection, page_quad
-from edge_node.student_identity import read_identity
+from edge_node.student_identity import PACKET_QR_ZONE, read_identity
 
 UNMARKED_MAX = 0.08
 MARKED_MIN = 0.30
@@ -78,7 +78,10 @@ def warp_sheet(
     calibration: Calibration | None,
 ) -> tuple[np.ndarray, float]:
     """Decode grayscale once; marker corners map to their exact print coordinates."""
-    gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+    gray = cv2.imdecode(
+        np.frombuffer(data, np.uint8),
+        cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION,
+    )
     if gray is None:
         raise CameraError("Could not decode the full-resolution grading image")
     corners, ids = inspection.corners, inspection.ids
@@ -139,6 +142,19 @@ def grade_sheet(
     qr_started = perf_counter()
     identity = read_identity(warped, template)
     paper = identity.get("paper")
+    if (
+        not template.packet
+        and not template.synthetic_legacy
+        and identity.get("student_ref") is None
+    ):
+        # A4 packets share their corner markers with the older fixed layouts.
+        # Probe the packet QR before allowing grading with a fixed answer key.
+        packet_identity = read_identity(
+            warped,
+            template.model_copy(update={"packet": True, "qr_zone": PACKET_QR_ZONE}),
+        )
+        if packet_identity.get("paper") is not None:
+            raise AlignmentError("Select the saved personalized exam for this paper.")
     if template.packet:
         if paper is not None and paper["exam_id"] != expected_exam_id:
             raise AlignmentError(
@@ -282,7 +298,7 @@ def grade_sheet(
                 color,
                 1,
             )
-    images = {"raw": data, "warped": jpeg(warped), "annotated": jpeg(overlay)}
+    images = {"raw": data, "warped": jpeg(warped)}
     crops = []
     for crop in template.crops:
         images[crop.id] = jpeg(warped[crop.bbox.slices()])
@@ -305,6 +321,7 @@ def grade_sheet(
                 else "pending_heavy_ai",
             }
         )
+    images["annotated"] = jpeg(overlay)
     return GradedSheet(
         report={
             **({"paper": paper} if paper else {}),

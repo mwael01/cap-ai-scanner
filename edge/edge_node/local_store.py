@@ -24,7 +24,11 @@ from edge_node.paper_store import PaperStore
 from edge_node.roster_import import ImportStore
 from edge_node.student_models import StudentError
 from edge_node.student_progress import ProgressStore
-from edge_node.student_schema import migrate_v1, objective_definitions
+from edge_node.student_schema import (
+    migrate_v1,
+    objective_definitions,
+    paper_question_definitions,
+)
 from edge_node.student_store import StudentStore
 from edge_node.sync_store import SyncStore
 
@@ -277,23 +281,28 @@ class LocalStore(
                 raise StudentError("Active question IDs must be unique")
             if not set(options.question_topics) <= {q["id"] for q in active}:
                 raise StudentError("Topic labels must refer to active questions")
-            exam["active_questions"] = active
+            exam["active_questions"] = paper_question_definitions(
+                exam["template"], active
+            )
         with self.write() as db:
             self._insert_exam(db, exam)
         return self.get_exam(exam["id"])
 
     @staticmethod
     def _exam(row: sqlite3.Row) -> dict:
+        template = json.loads(row["template_json"])
         return {
             "id": row["id"],
             "title": row["title"],
             "template_id": row["template_id"],
             "created_at": row["created_at"],
-            "template": json.loads(row["template_json"]),
+            "template": template,
             "answer_key": json.loads(row["answer_key_json"]),
             "assessment_ref": row["assessment_ref"],
             "version_number": row["version_number"],
-            "active_questions": json.loads(row["active_questions_json"]),
+            "active_questions": paper_question_definitions(
+                template, json.loads(row["active_questions_json"])
+            ),
         }
 
     def get_exam(self, exam_id: str) -> dict | None:
@@ -399,7 +408,10 @@ SELECT sequence, id, exam_id, student_id, created_at, camera_mode,
 demo_sample,
 """
             "objective_score,objective_max_score,needs_review,sync_status,"
-            "student_ref,assignment_ref,identity_status,grading_status,revision "
+            "student_ref,assignment_ref,identity_status,grading_status,revision,"
+            "(SELECT name FROM local_students WHERE id=student_ref) AS student_name,"
+            "(SELECT student_code FROM local_students WHERE id=student_ref) "
+            "AS student_code "
             "FROM local_submissions WHERE 1=1"
         )
         args: list = []

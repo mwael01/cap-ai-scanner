@@ -85,7 +85,8 @@ class PaperStore:
             ).fetchall()
             for submission in rows:
                 row = db.execute(
-                    "SELECT s.id,s.report_json,r.source FROM local_submissions s "
+                    "SELECT s.id,s.report_json,r.source,r.reviewer "
+                    "FROM local_submissions s "
                     "LEFT JOIN local_grading_revisions r "
                     "ON r.id=s.active_grading_revision_ref WHERE s.id=?",
                     (submission["id"],),
@@ -93,6 +94,7 @@ class PaperStore:
                 answers = json.loads(row["report_json"])["grading"]["answers"]
                 if (
                     row["source"] != "automated"
+                    or row["reviewer"] is not None
                     or {a["question_id"] for a in answers} != key.keys()
                 ):
                     counts["skipped"] += 1
@@ -110,6 +112,11 @@ class PaperStore:
                             else f"Review this question. Expected {expected}.",
                         )
                 review = any(a["needs_review"] for a in answers)
+                pending_written = any(
+                    q["kind"] in ("essay", "short_answer")
+                    for q in exam["active_questions"]
+                )
+                final = not pending_written and not review
                 revision = uuid4().hex
                 db.execute(
                     "INSERT INTO local_grading_revisions "
@@ -124,21 +131,31 @@ class PaperStore:
                         updated["id"],
                         row["id"],
                         sum(a["awarded_points"] for a in answers),
-                        sum(a["max_points"] for a in answers),
+                        sum(q["max_points"] for q in exam["active_questions"]),
                         json.dumps(answers),
                         json.dumps({a["question_id"]: a["feedback"] for a in answers}),
                         reason,
                         now,
-                        None if review else now,
+                        now if final else None,
                     ),
                 )
                 db.execute(
                     "UPDATE local_submissions SET active_grading_revision_ref=?,"
                     "grading_status=?,"
                     "revision=revision+1,sync_status='pending' WHERE id=?",
-                    (revision, "needs_review" if review else "final", row["id"]),
+                    (
+                        revision,
+                        "final"
+                        if final
+                        else "pending_heavy_ai"
+                        if pending_written
+                        else "needs_review",
+                        row["id"],
+                    ),
                 )
-                counts["review_required" if review else "regraded"] += 1
+                counts[
+                    "review_required" if review and not pending_written else "regraded"
+                ] += 1
         return {"exam": self.get_exam(updated["id"]), **counts}
 
     def paper_attempts(self, exam_id: str | None = None) -> list[dict]:
@@ -276,10 +293,6 @@ class PaperStore:
                     for row in pages
                     for answer in row["grading"]["answers"]
                 ]
-                if {a["question_id"] for a in answers} != {
-                    q["id"] for q in exam["active_questions"]
-                }:
-                    raise StudentError("Collected pages do not cover the saved exam")
                 total = sum(a["awarded_points"] for a in answers)
                 maximum = sum(a["max_points"] for a in answers)
                 all_images = {
@@ -295,6 +308,16 @@ class PaperStore:
                     for p in pages
                     for crop in p["grading"].get("crops", [])
                 ]
+                if {a["question_id"] for a in answers} != {
+                    q["id"]
+                    for q in exam["active_questions"]
+                    if q["kind"] in ("mcq", "true_false")
+                } or {c["id"] for c in crops if c["status"] == "pending_heavy_ai"} != {
+                    q["id"]
+                    for q in exam["active_questions"]
+                    if q["kind"] in ("essay", "short_answer")
+                }:
+                    raise StudentError("Collected pages do not cover the saved exam")
                 for crop in crops:
                     key = f"page{crop['page']}_{crop['id']}"
                     if key in all_images and crop["id"] not in all_images:

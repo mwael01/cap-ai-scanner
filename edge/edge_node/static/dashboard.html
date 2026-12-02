@@ -29,7 +29,7 @@
         <a href="/docs" class="text-link">API reference ↗</a>
       </div>
       <nav class="tabs" aria-label="Workspace">
-        <a href="#camera">Camera &amp; quality</a
+        <a href="/">Scanner</a><a href="#camera">Camera &amp; quality</a
         ><a href="#lens">Lens calibration</a
         ><a href="#evidence">Test history</a
         ><a href="#peripherals">Peripherals</a
@@ -190,62 +190,6 @@
             the assembled rig; this test does not measure grading accuracy.
           </p>
         </aside>
-      </section>
-      <section
-        id="automatic"
-        class="lens-section"
-        aria-labelledby="automatic-heading"
-      >
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">AUTOMATIC SCANNER</p>
-            <h2 id="automatic-heading">Insert paper. Keep moving.</h2>
-          </div>
-          <span id="paper-phase" class="pill">Loading scanner…</span>
-        </div>
-        <p id="paper-guidance" role="status">
-          Motion and paper detection run on small thumbnails. A steady page with
-          all four printed ArUco markers is captured once.
-        </p>
-        <div class="toolbar auto-controls">
-          <label
-            >Background analysis<select id="auto-exam">
-              <option value="">
-                Quality analysis only · no grading key selected
-              </option>
-            </select></label
-          ><button id="auto-toggle" type="button">
-            Start automatic capture</button
-          ><span id="stream-health" class="caption"
-            >One shared camera stream</span
-          >
-        </div>
-        <p class="caption">
-          Remove each sheet before inserting the next. Original frames are saved
-          before background analysis. Choose a saved exam to grade
-          automatically; quality-only captures do not create student grades.
-        </p>
-        <p id="exposure-status" class="caption"></p>
-        <div class="table-scroll">
-          <table>
-            <caption class="sr-only">
-              Background capture queue
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Captured</th>
-                <th scope="col">State</th>
-                <th scope="col">Score</th>
-                <th scope="col">Evidence</th>
-              </tr>
-            </thead>
-            <tbody id="queue-history">
-              <tr>
-                <td colspan="4">No queued captures yet.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
       </section>
       <section id="lens" class="lens-section" aria-labelledby="lens-heading">
         <div class="section-heading">

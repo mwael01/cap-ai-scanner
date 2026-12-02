@@ -123,6 +123,19 @@ def objective_definitions(template: dict, topics: dict | None = None) -> list[di
     ]
 
 
+def paper_question_definitions(template: dict, questions: list[dict]) -> list[dict]:
+    # Older packet snapshots omitted written definitions even though the printed
+    # template recorded them. Recover them without rewriting synced exam versions.
+    if not template.get("packet"):
+        return questions
+    ids = {q["id"] for q in questions}
+    return questions + [
+        {"id": c["id"], "kind": c["kind"], "max_points": c["points"], "topics": []}
+        for c in template["crops"]
+        if c["kind"] in ("essay", "short_answer") and c["id"] not in ids
+    ]
+
+
 def initial_revision(db: sqlite3.Connection, report: dict, exam: dict) -> str:
     grading = report["grading"]
     questions = exam.get("active_questions") or objective_definitions(exam["template"])

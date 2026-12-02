@@ -36,13 +36,26 @@ def _parse_json_field(value: Any) -> Any:
     return value
 
 
+def _exam_questions(exam: dict[str, Any]) -> list[dict[str, Any]]:
+    questions = _parse_json_field(exam.get("active_questions_json")) or []
+    template = _parse_json_field(exam.get("template_json")) or {}
+    if not template.get("packet"):
+        return questions
+    ids = {q["id"] for q in questions}
+    return questions + [
+        {"id": c["id"], "kind": c["kind"], "max_points": c["points"]}
+        for c in template["crops"]
+        if c["kind"] in WRITTEN_KINDS and c["id"] not in ids
+    ]
+
+
 def _find_crop_path(images: list[dict[str, Any]], question_id: str) -> str | None:
     for img in images:
         name = str(img.get("name", ""))
         kind = str(img.get("kind", ""))
         if name == question_id or name == f"{question_id}.jpg" or kind == question_id:
             return str(img["storage_path"])
-        if name.startswith(f"crop-{question_id}") or name.endswith(
+        if name in (f"crop-{question_id}", f"crop-{question_id}.jpg") or name.endswith(
             f"/{question_id}.jpg"
         ):
             return str(img["storage_path"])
@@ -211,7 +224,7 @@ def _persist_revision(
             ),
         )
 
-    active_questions = _parse_json_field(exam.get("active_questions_json")) or []
+    active_questions = _exam_questions(exam)
     existing_answers = (
         {
             str(a["question_id"]): a
@@ -267,11 +280,16 @@ def _persist_revision(
 
     earned_total = round(sum(float(a["awarded_points"]) for a in merged_answers), 4)
     max_total = round(sum(float(q["max_points"]) for q in active_questions), 4)
-    all_written_scored = all(
-        not a.get("pending_heavy_grade", False) for a in merged_answers
+    pending_written = any(a.get("pending_heavy_grade") for a in merged_answers)
+    review = low_confidence or any(a.get("needs_review") for a in merged_answers)
+    is_final = finalize and not pending_written and not review
+    grading_status = (
+        "final"
+        if is_final
+        else "pending_heavy_ai"
+        if pending_written
+        else "needs_review"
     )
-    is_final = bool(finalize and all_written_scored and not low_confidence)
-    grading_status = "final" if is_final else "needs_review"
 
     next_number = max((int(r["revision_number"]) for r in revisions), default=0) + 1
     rev_id = uuid4().hex
@@ -328,7 +346,7 @@ def score_heavy(request: Request, body: ScoreHeavyRequest) -> ScoreHeavyResponse
             submission = supa.get_submission(body.submission_id)
             exam_id = body.exam_id or str(submission["exam_id"])
             exam = supa.get_exam(exam_id)
-            active_questions = _parse_json_field(exam.get("active_questions_json"))
+            active_questions = _exam_questions(exam)
             images = supa.get_submission_images(body.submission_id)
             for item in body.rubrics:
                 if item.image_base64:
@@ -407,7 +425,7 @@ def regrade_submission(
         submission = supa.get_submission(submission_id)
         exam_id = body.exam_id or str(submission["exam_id"])
         exam = supa.get_exam(exam_id)
-        active_questions = _parse_json_field(exam.get("active_questions_json"))
+        active_questions = _exam_questions(exam)
         revisions = supa.get_grading_revisions(submission_id)
         images = supa.get_submission_images(submission_id) if body.rerun_ocr else []
     except KeyError as exc:

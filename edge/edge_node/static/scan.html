@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scan exams · Cap AI Scanner</title>
+    <link rel="stylesheet" href="/assets/dashboard.css" />
+    <script type="module" src="/assets/scan.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#workspace">Skip to scanner</a>
+    <header class="topbar">
+      <a class="brand" href="/">CAP <span>AI SCANNER</span></a>
+      <span class="local">Raspberry Pi workspace</span>
+      <span id="sync-status" class="pill" role="status">Checking Supabase…</span>
+    </header>
+    <main id="workspace">
+      <div class="page-heading">
+        <div>
+          <h1>Scan exams</h1>
+          <p>Choose an exam, then feed its personalized pages one at a time.</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Workspace">
+        <a href="/" aria-current="page">Scanner</a>
+        <a href="/exam-papers">Exam papers &amp; PDFs</a>
+        <a href="/local-dashboard#roster">Students &amp; progress</a>
+        <a href="/diagnostics">Diagnostics</a>
+      </nav>
+      <section class="lens-section" aria-labelledby="scan-heading">
+        <div class="section-heading">
+          <h2 id="scan-heading">Automatic capture</h2>
+          <span id="paper-phase" class="pill">Connecting…</span>
+        </div>
+        <form id="scan-controls" class="toolbar auto-controls">
+          <label>Target exam<select id="target-exam" required>
+            <option value="">Select a saved exam</option>
+          </select></label>
+          <button id="scan-toggle" class="primary" type="submit" disabled>Start scanning</button>
+          <button id="preview-toggle" type="button" disabled>Show live preview</button>
+        </form>
+        <p id="paper-guidance" role="status">Keep all four printed corner markers in view.</p>
+        <p id="scan-error" class="error" role="alert" hidden></p>
+        <div id="camera-viewer" class="viewer camera-frame" hidden>
+          <img id="preview" alt="Live scanner alignment preview" />
+          <div id="frame-guide" class="frame-guide" aria-hidden="true"></div>
+        </div>
+        <button id="rotate-preview" type="button" hidden>Rotate preview 90°</button>
+      </section>
+      <section class="lens-section" aria-labelledby="capture-heading">
+        <h2 id="capture-heading">Recent page scans</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Captured</th><th scope="col">Status</th><th scope="col">Objective score</th><th scope="col">Images</th></tr></thead>
+            <tbody id="scan-history"><tr><td colspan="4">Select an exam to see scans.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="lens-section" aria-labelledby="scores-heading">
+        <h2 id="scores-heading">Saved student scores</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Student</th><th scope="col">Local objective score</th><th scope="col">Grading</th><th scope="col">Supabase</th></tr></thead>
+            <tbody id="student-scores"><tr><td colspan="4">Select an exam to see scores.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

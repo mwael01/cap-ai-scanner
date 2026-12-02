@@ -104,11 +104,12 @@ class CaptureQueue:
                 stream.flush()
                 os.fsync(stream.fileno())
             temporary.replace(self.root / f"{job_id}.jpg")
-            directory_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            if hasattr(os, "O_DIRECTORY"):
+                directory_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
             with self.connection() as db:
                 db.execute(
                     "INSERT INTO jobs(id,created_at,state,metadata) "

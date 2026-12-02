@@ -62,10 +62,18 @@ def install_dashboard(
                 app.state.capture_lock.release()
 
     @app.get("/", response_class=HTMLResponse)
+    def scan_workspace() -> FileResponse:
+        return FileResponse(STATIC / "scan.html", headers=NO_CACHE)
+
     @app.get("/local-dashboard", response_class=HTMLResponse)
     @app.get("/calibration", response_class=HTMLResponse)
+    @app.get("/diagnostics", response_class=HTMLResponse)
     def dashboard() -> FileResponse:
         return FileResponse(STATIC / "dashboard.html", headers=NO_CACHE)
+
+    @app.get("/assets/scan.js")
+    def scanner_script() -> FileResponse:
+        return FileResponse(STATIC / "scan.js", headers=NO_CACHE)
 
     @app.get("/assets/dashboard.css")
     def styles() -> FileResponse:

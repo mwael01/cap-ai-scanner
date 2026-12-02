@@ -189,8 +189,11 @@ def test_supabase_revision_preservation_and_regrade() -> None:
         "assessment_ref": "a" * 32,
         "active_questions_json": [
             {"id": "q1", "kind": "mcq", "max_points": 2.0},
-            {"id": "q11", "kind": "short_answer", "max_points": 4.0},
         ],
+        "template_json": {
+            "packet": True,
+            "crops": [{"id": "q11", "kind": "short_answer", "points": 4.0}],
+        },
     }
     store.revisions.append(
         {

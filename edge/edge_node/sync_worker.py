@@ -83,6 +83,7 @@ class SyncWorker:
         self._client: SupabaseClient | None = client
         self._sync_lock = threading.Lock()
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
 
     def is_configured(self) -> bool:
@@ -115,14 +116,20 @@ class SyncWorker:
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
+            self._wake_event.clear()
             try:
                 self.sync_once()
             except Exception as exc:
                 logger.warning("Background Supabase sync failed: {}", exc)
-            self._stop_event.wait(self.settings.sync_interval_s)
+            self._wake_event.wait(self.settings.sync_interval_s)
+
+    def request_sync(self) -> None:
+        """Wake the background worker after saving a scan to SQLite."""
+        self._wake_event.set()
 
     def close(self) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         if self._client is not None and self._injected_client is None:

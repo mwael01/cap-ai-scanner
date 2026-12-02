@@ -124,8 +124,20 @@ function showScan(result) {
   const status = result.paper_status;
   const score = result.grading;
   const studentLabel = [...$("paper-students").options].find((s) => s.value === result.student_ref)?.textContent || result.student_ref || "Unassigned";
+  const pendingWritten = score?.crops?.filter((crop) => crop.status === "pending_heavy_ai").length || 0;
+  const localScore = score?.objective_max_score
+    ? `Objective score${status?.complete ? "" : " for this page"}: ${score.objective_score}/${score.objective_max_score}.`
+    : "";
   $("scan-result").textContent = status
-    ? `${studentLabel}\n${status.complete ? "Complete" : "Pending"}${status.duplicate ? " · duplicate page retained" : ""}: pages ${status.received_pages.join(", ")}/${status.page_count}. Missing: ${status.missing_pages.join(", ") || "none"}.\n${status.complete ? `Exam grade: ${score.objective_score}/${score.objective_max_score}${score.needs_review ? " - teacher review required" : ""}` : `This page: ${score.objective_score}/${score.objective_max_score}; exam grade pending.`}\nProcessing: ${result.total_ms} ms.`
+    ? [
+        studentLabel,
+        `${status.complete ? "All pages received" : "Waiting for pages"}${status.duplicate ? " · duplicate page retained" : ""}. Pages ${status.received_pages.join(", ")} of ${status.page_count}.`,
+        status.missing_pages.length && `Missing pages ${status.missing_pages.join(", ")}.`,
+        localScore,
+        pendingWritten && `Written responses saved for AI grading (${pendingWritten}).`,
+        score.needs_review && "Teacher review required for uncertain marks.",
+        `Processing took ${result.total_ms} ms.`,
+      ].filter(Boolean).join("\n")
     : JSON.stringify(result, null, 2);
   const annotated = result.images?.[`page${status?.page}_annotated`] || result.images?.annotated;
   $("page-overlay").hidden = !annotated;

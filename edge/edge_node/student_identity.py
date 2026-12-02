@@ -5,10 +5,11 @@ import re
 import cv2
 import numpy as np
 
-from edge_node.layout import Template
+from edge_node.layout import Box, Template
 
 PREFIX = "cap-ai-scanner:student:v1:"
 PAPER_PREFIX = "CAP:PAPER:1:"
+PACKET_QR_ZONE = Box(x=1170, y=230, width=330, height=330)
 
 
 def qr_image(student_ref: str, size: int = 204) -> np.ndarray:

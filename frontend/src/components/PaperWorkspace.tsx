@@ -90,8 +90,9 @@ export function PaperWorkspace({
       }
     | undefined;
   const resultGrade = scanResult?.grading as
-    | { objective_score?: number; objective_max_score?: number; needs_review?: boolean }
+    | { objective_score?: number; objective_max_score?: number; needs_review?: boolean; crops?: { status: string }[] }
     | undefined;
+  const pendingWritten = resultGrade?.crops?.filter((crop) => crop.status === 'pending_heavy_ai').length ?? 0;
   const resultStudent = dataset.students.find((student) => student.id === scanResult?.student_ref);
   const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
@@ -561,16 +562,19 @@ export function PaperWorkspace({
             </p>
             {resultPaper && (
               <p>
-                {resultPaper.complete ? 'Complete exam' : 'Pending pages'}:{' '}
+                {resultPaper.complete ? 'All pages received' : 'Pending pages'}:{' '}
                 {resultPaper.received_pages?.join(', ')} of {resultPaper.page_count}.
                 {!resultPaper.complete && ` Missing: ${resultPaper.missing_pages?.join(', ')}`}
               </p>
             )}
-            <p>
-              {resultPaper && !resultPaper.complete ? 'This page' : 'Exam grade'}:{' '}
-              {resultGrade?.objective_score} / {resultGrade?.objective_max_score}
-              {resultGrade?.needs_review ? ' · Teacher review required' : ''}
-            </p>
+            {!!resultGrade?.objective_max_score && (
+              <p>
+                {resultPaper && !resultPaper.complete ? 'Page objective score' : 'Objective score'}:{' '}
+                {resultGrade.objective_score} / {resultGrade.objective_max_score}
+              </p>
+            )}
+            {!!pendingWritten && <p>Written responses saved for AI grading ({pendingWritten}).</p>}
+            {resultGrade?.needs_review && <p>Teacher review required for uncertain marks.</p>}
             <p>
               {scanResult.cloud_synced
                 ? 'Saved on Pi and synchronized to cloud.'

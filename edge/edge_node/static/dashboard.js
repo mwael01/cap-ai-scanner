@@ -13,8 +13,6 @@ let live = false,
 let cameraMode = "usb";
 let previewRotation = 90,
   sensorAspect = 1920 / 1080;
-let scannerOptions = { enabled: false, exam_id: null },
-  scannerEvents = null;
 const notice = (message, error = false) => {
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -60,8 +58,6 @@ function setBusy(value) {
     "columns",
     "rows",
     "square-mm",
-    "auto-toggle",
-    "auto-exam",
     "preview-rotation",
   ])
     $(id).disabled = value;
@@ -518,126 +514,6 @@ async function history() {
   );
 }
 $("refresh-history").addEventListener("click", () => action(history));
-const phases = {
-  paused: "Automatic capture paused",
-  waiting_for_paper: "Waiting for paper",
-  moving: "Motion detected · hold still",
-  hold_still: "Paper found · hold still",
-  confirming_markers: "Confirming ArUco corners",
-  markers_missing: "Four markers required",
-  remove_paper: "Captured · remove this sheet",
-  queue_full: "Queue full",
-  unavailable: "Scanner needs attention",
-};
-function renderScanner(data) {
-  setPreviewOrientation(data.preview_rotation);
-  scannerOptions = data.options;
-  $("auto-toggle").textContent = data.options.enabled
-    ? "Pause automatic capture"
-    : "Start automatic capture";
-  $("paper-phase").textContent = phases[data.phase] || data.phase;
-  $("paper-guidance").textContent =
-    data.detail ||
-    (data.options.enabled
-      ? "Insert one sheet with all four ArUco markers. Only movement and a small paper thumbnail are checked while waiting."
-      : "Live preview stays available while automatic capture is paused.");
-  if (document.activeElement !== $("auto-exam"))
-    $("auto-exam").value = data.options.exam_id || "";
-  const stream = data.stream;
-  $("stream-health").textContent = stream
-    ? `${stream.fps} camera frames/s · ${stream.viewers} preview viewer(s) · ${Object.values(data.queue.counts).reduce((a, b) => a + b, 0)} saved capture(s)`
-    : "Automatic capture requires USB mode";
-  $("exposure-status").textContent =
-    stream?.exposure_lock_supported === false
-      ? "This webcam does not support exposure lock. The camera now stays open, but firmware may still adjust exposure; use steady lighting."
-      : stream?.exposure_lock_supported
-        ? "Camera accepted the manual exposure setting."
-        : "Exposure capabilities appear when the camera starts.";
-  const tbody = $("queue-history");
-  tbody.replaceChildren();
-  if (!data.queue.jobs.length) {
-    const td = tbody.insertRow().insertCell();
-    td.colSpan = 4;
-    td.textContent = "No queued captures yet.";
-  }
-  for (const job of data.queue.jobs) {
-    const row = tbody.insertRow();
-    for (const value of [
-      new Date(job.created_at).toLocaleString(),
-      job.state,
-      job.score ?? "—",
-    ])
-      row.insertCell().textContent = value;
-    const cell = row.insertCell();
-    const inspect = document.createElement("button");
-    inspect.type = "button";
-    inspect.textContent = "Inspect";
-    inspect.addEventListener("click", () =>
-      action(async () => {
-        const saved = await request(job.report_url),
-          report = saved.result;
-        if (!report?.quality) {
-          notice(saved.detail || "This capture is still waiting for analysis.");
-          return;
-        }
-        displayTest(
-          {
-            ...report,
-            id: saved.id,
-            raw_url: saved.raw_url,
-            report_url: job.report_url,
-            annotated_url: report.images?.annotated || saved.raw_url,
-            overlay_label: report.images?.annotated
-              ? "Annotated result"
-              : "Captured frame",
-            display_rotation: report.images?.annotated
-              ? (report.image_rotations?.annotated ?? 0)
-              : saved.metadata.preview_rotation || 0,
-            preview_rotation: saved.metadata.preview_rotation ?? 0,
-          },
-          false,
-        );
-        $("diagnostics-heading").scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
-      }),
-    );
-    cell.append(inspect, document.createTextNode(" "));
-    for (const [label, url] of [
-      ["Original ↗", job.raw_url],
-      ["Report ↗", job.report_url],
-    ]) {
-      const a = document.createElement("a");
-      a.textContent = label;
-      a.href = url;
-      a.target = "_blank";
-      a.rel = "noopener";
-      cell.append(a, document.createTextNode("  "));
-    }
-    if (job.detail) row.title = job.detail;
-  }
-}
-$("auto-toggle").addEventListener("click", () =>
-  action(async () => {
-    renderScanner(
-      await request("/scanner/config", "POST", {
-        enabled: !scannerOptions.enabled,
-        exam_id: $("auto-exam").value || null,
-      }),
-    );
-  }),
-);
-$("auto-exam").addEventListener("change", () =>
-  action(async () => {
-    renderScanner(
-      await request("/scanner/config", "POST", {
-        enabled: scannerOptions.enabled,
-        exam_id: $("auto-exam").value || null,
-      }),
-    );
-  }),
-);
 function renderPeripherals(data) {
   const ind = data.indicators || {};
   const disp = data.display || {};
@@ -847,20 +723,10 @@ async function initialize() {
         : `Ready to test ${info.source}. Requested ${info.requested_size.join(" × ")} pixels; the actual resolution is reported after capture.`,
     );
     await history();
-    const exams = await request("/exams/local?limit=100");
-    for (const exam of exams.items) {
-      const option = document.createElement("option");
-      option.value = exam.id;
-      option.textContent = exam.title;
-      $("auto-exam").append(option);
-    }
-    renderScanner(await request("/scanner/status"));
     renderPeripherals(await request("/peripherals/status"));
     await refreshSync();
     const rosterWorkspace = initRosterWorkspace({ request, action, notice });
     await rosterWorkspace.refreshAll();
-    scannerEvents = new EventSource("/scanner/events");
-    scannerEvents.onmessage = (event) => renderScanner(JSON.parse(event.data));
     let saved;
     try {
       saved = localStorage.getItem("cap-camera-session");
@@ -880,7 +746,6 @@ async function initialize() {
 window.addEventListener("pagehide", () => {
   live = false;
   $("preview").removeAttribute("src");
-  if (scannerEvents) scannerEvents.close();
   if (objectUrl) URL.revokeObjectURL(objectUrl);
 });
 initialize();

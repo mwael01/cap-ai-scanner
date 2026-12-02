@@ -179,8 +179,15 @@ export function SubmissionStudio({
     setBusy(true); setStatusMsg('Waiting for the Pi through Supabase…');
     try {
       const result = await requestScanner(upload ? 'upload_scan' : 'capture', { exam_id: chosenExam }, upload ? uploadedFile! : undefined);
-      setStatusMsg(result.cloud_synced ? 'Scan saved and synchronized.' : 'Scan saved on the Pi; synchronization is queued.');
-      if (typeof result.capture_id === 'string' && result.cloud_synced) onSelectSubmissionId(result.capture_id);
+      const paper = result.paper_status as { complete: boolean; missing_pages: number[] } | undefined;
+      const grade = result.grading as { objective_score: number; objective_max_score: number; crops?: { status: string }[] } | undefined;
+      setStatusMsg([
+        result.cloud_synced ? 'Scan saved and synchronized.' : 'Scan saved on the Pi. Synchronization is queued.',
+        paper && !paper.complete && `Waiting for pages ${paper.missing_pages.join(', ')}.`,
+        !!grade?.objective_max_score && `Objective score ${grade.objective_score}/${grade.objective_max_score}.`,
+        grade?.crops?.some((crop) => crop.status === 'pending_heavy_ai') && 'Written responses saved for AI grading.',
+      ].filter(Boolean).join(' '));
+      if (typeof result.capture_id === 'string' && result.cloud_synced && paper?.complete !== false) onSelectSubmissionId(result.capture_id);
       setUploadedPreviewUrl(null); setUploadedFile(null);
       await onRefresh();
     } catch (err) { setStatusMsg(err instanceof Error ? err.message : 'Pi scan failed'); }

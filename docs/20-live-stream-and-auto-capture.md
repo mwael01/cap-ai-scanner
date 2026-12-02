@@ -10,33 +10,28 @@ rotation for a physically quarter-turned camera while retaining native captures.
 
 ## Operator workflow
 
-1. Start preview. The browser opens one MJPEG connection; it does not repeatedly
-   request snapshots or quality checks. Pause preview or hide the tab to release
-   that preview subscription. Other viewers share the same cached preview.
-2. Start automatic capture. It is enabled in the deployed Pi configuration.
-   The page shows waiting, moving, hold-still, confirming markers, and remove-sheet
-   states without repeatedly running full quality checks.
+1. Open **Scan exams** on the Pi and choose the target exam. Use **Exam papers &
+   PDFs** to prepare the exam and download personalized copies for the roster.
+2. Select **Start scanning**. The Pi keeps the selected exam and scan state
+   across browser sessions. Open **Show live preview** to align the page if needed.
 3. Insert a well-lit exam with all four printed ArUco IDs **0–3** visible. Hold it
    still for approximately 0.8 seconds. The page outline must also fit inside the
    camera frame. Incorrect marker geometry or missing IDs prevents automatic capture.
 4. The Pi saves the original full-resolution JPEG and publishes a pending queue
    record. Remove the sheet before inserting another. Holding a sheet still cannot
    repeatedly queue it. Brief marker occlusion is not treated as sheet removal.
-5. One worker analyzes queued frames. The queue table shows pending, running,
-   analyzed, graded, review, and failed states, with original-image/report links.
-   **Inspect** shows a completed job's diagnostics without interrupting preview.
+5. **Recent page scans** shows processing state and links to the original and
+   annotated evidence. The Pi checks the QR against the target exam version,
+   links the student, and scores multiple-choice and true/false questions locally.
+   The selected exam is recorded with each queued frame.
+6. **Saved student scores** shows completed sets of pages. Written responses are
+   saved as question crops and remain pending for AI grading. SQLite retains
+   the results offline. A configured and enabled Supabase worker wakes after each
+   save and retries queued scores and images after connectivity returns.
 
-The default background mode is **quality analysis only**, because ArUco IDs do not
-identify an exam or answer key. Select a saved exam in the background-analysis
-selector to grade subsequent captures. Existing exam APIs remain available through
-`/docs`. An exam selection is saved with each queued frame; changing the selection
-does not change jobs already in the queue. QR identification, unassigned review,
-grading history, and points/progress rules continue through the existing grading
-pipeline. An accepted quality-only job creates no student grade.
-
-Pause automatic capture while positioning a checkerboard for lens calibration.
-Manual tests and calibration snapshots use the same camera owner and do not reopen
-the device. Preview remains independent of quality/grading work.
+Open **Diagnostics** for camera tests, calibration, test history, and peripherals.
+Pause scanning while positioning a checkerboard. Manual testing and calibration
+use the shared camera stream. Existing APIs are available through `/docs`.
 
 ## Performance and resource choices
 

@@ -1,6 +1,7 @@
 """PDF-to-student-grade acceptance with generated multi-page camera fixtures."""
 
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -8,7 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import cv2
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from edge_node.api import create_app
 from edge_node.camera import CapturedImage
@@ -359,10 +362,14 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(len(template.questions), 8)
         self.assertEqual(len(template.crops), 3)
         self.assertEqual([c.page for c in template.crops], [3, 3, 3])
+        self.assertEqual(
+            {q["id"]: q["max_points"] for q in exam["active_questions"][-3:]},
+            {c.id: c.points for c in template.crops},
+        )
 
         pdf_res = self.client.post(
             f"/papers/local/{exam['id']}/pdf",
-            json={"student_refs": [self.student["id"]]},
+            json={"student_refs": [self.other["id"]]},
         )
         self.assertEqual(pdf_res.status_code, 200, pdf_res.text[:100])
         self.assertEqual(pdf_res.headers["x-paper-pages"], "3")
@@ -373,10 +380,24 @@ class PaperTests(unittest.TestCase):
         last = None
         for page in (1, 2, 3):
             pixels = render_paper(
-                template, exam["id"], self.student, attempt, page, marks
+                template, exam["id"], self.other, attempt, page, marks
             )
             frame = jpeg(camera_frame(pixels, skewed=page % 2 == 0))
-            res = self.upload(frame, exam=exam["id"])
+            if page == 1:
+                camera = self.app.state.scanner.camera()
+                with patch.object(
+                    camera,
+                    "capture",
+                    return_value=CapturedImage(frame, 2592, 1944, 0, False, "mock"),
+                ):
+                    res = self.client.post("/grade", json={"exam_id": exam["id"]})
+            else:
+                # Uploads can originate from a different camera or resolution.
+                with patch(
+                    "edge_node.calibration.CalibrationStore.for_grading",
+                    side_effect=AssertionError("An upload used the Pi's calibration"),
+                ):
+                    res = self.upload(frame, exam=exam["id"])
             self.assertEqual(res.status_code, 200, res.text)
             last = res.json()
 
@@ -384,12 +405,91 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(last["grading"]["objective_score"], 8)
         self.assertEqual(last["grading"]["objective_max_score"], 8)
         self.assertEqual(last["grading"]["objective_percentage"], 100)
+        state = self.store.submission_state(attempt)
+        self.assertEqual(state["grading_status"], "pending_heavy_ai")
+        revision = state["grading_revisions"][0]
+        self.assertEqual(revision["earned_points"], 8)
+        self.assertEqual(
+            revision["max_points"], 8 + sum(c.points for c in template.crops)
+        )
+        self.assertIsNone(revision["finalized_at"])
+        self.assertEqual(self.store.progress(self.other["id"])["counts"]["pending"], 1)
         self.assertEqual(len(last["grading"]["crops"]), 3)
         for crop in last["grading"]["crops"]:
             self.assertEqual(crop["status"], "pending_heavy_ai")
             crop_img = self.store.image(attempt, crop["id"])
             self.assertIsNotNone(crop_img)
             self.assertGreater(len(crop_img), 1000)
+            self.assertEqual(
+                crop_img, self.client.get(last["images"][crop["id"]]).content
+            )
+
+        # Older immutable exam snapshots omitted the written definitions.
+        with self.store.write() as db:
+            db.execute(
+                "UPDATE local_exams SET active_questions_json=? WHERE id=?",
+                (json.dumps(exam["active_questions"][:-3]), exam["id"]),
+            )
+        new_key = {**exam["answer_key"], "q1": "A" if marks["q1"] != ["A"] else "B"}
+        revised = self.client.post(
+            f"/papers/local/{exam['id']}/answer-key",
+            json={"answer_key": new_key, "reason": "Correct the first item"},
+        )
+        self.assertEqual(revised.status_code, 201, revised.text)
+        self.assertEqual(
+            revised.json()["exam"]["active_questions"], exam["active_questions"]
+        )
+        state = self.store.submission_state(attempt)
+        self.assertEqual(state["grading_status"], "pending_heavy_ai")
+        self.assertEqual(state["grading_revisions"][-1]["earned_points"], 7)
+        self.assertEqual(
+            state["grading_revisions"][-1]["max_points"], revision["max_points"]
+        )
+        self.assertEqual(self.store.get_submission(attempt)["grading"], last["grading"])
+
+    def test_personalized_page_does_not_grade_with_a_fixed_template_key(self):
+        frame = self.frame(1, student=self.other)
+        camera = self.app.state.scanner.camera()
+        with patch.object(
+            camera,
+            "capture",
+            return_value=CapturedImage(frame, 2592, 1944, 0, False, "mock"),
+        ):
+            result = self.client.post("/grade", json={"template_id": "a4-v1"})
+        self.assertEqual(result.status_code, 422, result.text)
+        self.assertIn("saved personalized exam", result.json()["detail"])
+        self.assertIsNone(self.store.get_submission())
+
+    def test_personalized_page_aligns_at_all_quarter_turns_with_exif(self):
+        printed = render_paper(
+            self.template, self.exam["id"], self.other, self.attempt, 1, self.marks
+        )
+        native = usb_camera_frame(printed, skewed=True)
+        for angle in (
+            None,
+            cv2.ROTATE_90_CLOCKWISE,
+            cv2.ROTATE_180,
+            cv2.ROTATE_90_COUNTERCLOCKWISE,
+        ):
+            with self.subTest(angle=angle):
+                pixels = native if angle is None else cv2.rotate(native, angle)
+                exif = Image.Exif()
+                exif[274] = 6  # A phone can specify display rotation in the JPEG.
+                output = io.BytesIO()
+                Image.fromarray(pixels).save(output, "JPEG", quality=90, exif=exif)
+                data = output.getvalue()
+                inspection = inspect_quality(data, self.settings)
+                self.assertTrue(inspection.report.accepted, inspection.report)
+                graded = grade_sheet(
+                    data,
+                    self.template,
+                    self.exam["answer_key"],
+                    inspection,
+                    expected_exam_id=self.exam["id"],
+                )
+                self.assertEqual(graded.identity["student_ref"], self.other["id"])
+                self.assertEqual(graded.identity["paper"]["page"], 1)
+                self.assertEqual(graded.report["objective_percentage"], 100)
 
     def test_new_style_section_fits_above_saved_question_coordinates(self):
         first = self.template.questions[0]

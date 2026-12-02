@@ -1,6 +1,7 @@
 """Persistent-camera recovery, idle gates, durable queues and actual OMR handoff."""
 
 import http.client
+import json
 import socket
 import struct
 import sys
@@ -11,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -21,8 +23,12 @@ from edge_node.api import create_app
 from edge_node.camera import CameraError, CapturedImage, UsbCamera
 from edge_node.capture_queue import CaptureQueue, QueueFull
 from edge_node.config import EDGE_ROOT, Settings
+from edge_node.grading import jpeg
+from edge_node.layout import Template
 from edge_node.live_camera import PacketReader, UsbStream
 from edge_node.paper_gate import PaperGate
+from edge_node.paper_render import render_paper
+from edge_node.sheets import usb_camera_frame
 from edge_node.usb_stream_worker import native_jpeg
 
 
@@ -190,6 +196,23 @@ class PaperGateTests(unittest.TestCase):
         gate.update(self.empty, 8)
         self.assertEqual(gate.update(self.empty, 8.5).phase, "waiting_for_paper")
 
+    def test_small_corner_adjustment_can_retry_marker_confirmation(self):
+        gate = PaperGate(0.4)
+        obstructed = self.paper.copy()
+        obstructed[15:23, 85:93] = 30
+        gate.update(obstructed, 0)
+        self.assertTrue(gate.update(obstructed, 0.5).confirm_markers)
+        gate.missing_markers()
+        self.assertEqual(gate.update(self.paper, 1).phase, "hold_still")
+        self.assertTrue(gate.update(self.paper, 1.5).confirm_markers)
+
+    def test_paper_outline_is_detected_on_a_light_backing(self):
+        frame = np.full((135, 240), 220, np.uint8)
+        frame[12:123, 80:160] = 252
+        gate = PaperGate(0.4)
+        self.assertEqual(gate.update(frame, 0).phase, "hold_still")
+        self.assertTrue(gate.update(frame, 0.5).confirm_markers)
+
     def test_contour_vertex_order_changes_do_not_restart_stability_timer(self):
         gate = PaperGate(0.4)
         quad = np.array([[80, 12], [160, 12], [160, 123], [80, 123]], np.float32)
@@ -313,7 +336,7 @@ class QueueTests(unittest.TestCase):
         camera._live = source
         with patch("edge_node.api.create_camera", return_value=camera):
             app = create_app(settings)
-        with TestClient(app):
+        with TestClient(app) as client:
             scanner = app.state.scanner
             wait_for(lambda: scanner.phase == "waiting_for_paper")
             self.assertEqual(scanner.gate.marker_checks, 0)
@@ -332,5 +355,51 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(len(scanner.queue.summary()["jobs"]), 1)
             source.data = empty
             wait_for(lambda: not scanner.gate.latched)
-            source.data = good
-            wait_for(lambda: len(scanner.queue.summary()["jobs"]) == 2)
+            definition = json.loads(
+                (EDGE_ROOT.parent / "templates/exams/virtual-science.json").read_text()
+            )
+            exam = client.post("/papers/local", json=definition).json()
+            student = client.post(
+                "/students/local", json={"student_code": "AUTO-1", "name": "Auto Test"}
+            ).json()
+            configured = client.post(
+                "/scanner/config", json={"enabled": True, "exam_id": exam["id"]}
+            )
+            self.assertEqual(configured.status_code, 200, configured.text)
+            attempt = uuid4().hex
+            template = Template.model_validate(exam["template"])
+            self.assertEqual(template.page_count, 2)
+            marks = {q: [answer] for q, answer in exam["answer_key"].items()}
+            for page in (2, 1):
+                pixels = render_paper(
+                    template, exam["id"], student, attempt, page, marks
+                )
+                frame = usb_camera_frame(pixels, skewed=True)
+                if page == 2:
+                    frame = cv2.rotate(frame, cv2.ROTATE_180)
+                source.data = jpeg(frame)
+                expected_pages = [2] if page == 2 else [1, 2]
+                wait_for(
+                    lambda expected_pages=expected_pages: any(
+                        item["id"] == attempt
+                        and item["received_pages"] == expected_pages
+                        for item in app.state.store.paper_attempts(exam["id"])
+                    ),
+                    timeout=8,
+                )
+                if page == 2:
+                    self.assertIsNone(app.state.store.get_submission(attempt))
+                    source.data = empty
+                    wait_for(lambda: not scanner.gate.latched)
+            self.assertEqual(len(scanner.queue.summary()["jobs"]), 3)
+            saved = client.get(
+                "/submissions/local", params={"exam_id": exam["id"]}
+            ).json()["items"][0]
+            self.assertEqual(saved["student_name"], student["name"])
+            self.assertEqual(saved["grading_status"], "final")
+            self.assertEqual(saved["objective_score"], 8)
+            self.assertEqual(saved["objective_max_score"], 8)
+            self.assertEqual(saved["sync_status"], "pending")
+            report = app.state.store.get_submission(attempt)
+            self.assertEqual(len(report["grading"]["answers"]), 6)
+            self.assertEqual(report["paper_status"]["received_pages"], [1, 2])

@@ -43,7 +43,9 @@ class CameraWorkspaceTests(unittest.TestCase):
         for url in (
             "/",
             "/local-dashboard",
+            "/diagnostics",
             "/calibration",
+            "/assets/scan.js",
             "/assets/dashboard.js",
             "/assets/camera-view.js",
             "/assets/dashboard.css",
@@ -52,6 +54,11 @@ class CameraWorkspaceTests(unittest.TestCase):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200, url)
             self.assertEqual(response.headers["cache-control"], "no-store")
+        scan = self.client.get("/").text
+        self.assertIn('id="target-exam"', scan)
+        self.assertIn('href="/diagnostics"', scan)
+        self.assertNotIn('id="test"', scan)
+        self.assertIn('id="test"', self.client.get("/diagnostics").text)
         self.assertEqual(
             self.client.get("/calibration/board?square_mm=100").status_code, 422
         )

@@ -14,6 +14,7 @@ from edge_node.layout import (
     Template,
     load_template,
 )
+from edge_node.student_identity import PACKET_QR_ZONE
 from edge_node.student_models import Reason, Ref, timestamp
 
 
@@ -170,7 +171,7 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
         markers=base.markers,
         questions=questions,
         crops=crops,
-        qr_zone=Box(x=1170, y=230, width=330, height=330),
+        qr_zone=PACKET_QR_ZONE,
         packet=True,
         page_count=obj_pages + written_pages,
         print_metadata=body.model_dump(
