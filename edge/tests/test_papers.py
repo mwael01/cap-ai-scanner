@@ -547,6 +547,65 @@ class PaperTests(unittest.TestCase):
                 with self.assertRaisesRegex(AlignmentError, "selected template"):
                     grade_sheet(data, wrong_layout, key, inspection, calibration)
 
+    def test_uncalibrated_lens_distortion_preserves_personalized_marks(self):
+        question = {
+            "prompt": "Correct choice?",
+            "choices": ["First", "Second", "Third", "Fourth"],
+            "answer": "B",
+        }
+        template, key = paper_template(
+            PaperCreate.model_validate(
+                {"title": "Geometry", "questions": [question] * 4}
+            )
+        )
+        exam_id = "a" * 32
+        student = {"id": "b" * 32, "name": "Geometry Test", "student_code": "G1"}
+        page = render_paper(
+            template,
+            exam_id,
+            student,
+            "c" * 32,
+            1,
+            {"q1": ["B"], "q2": ["A"], "q4": ["B"]},
+        )
+        frame = usb_camera_frame(page, skewed=True, background=240)
+        height, width = frame.shape
+        focal = width / 2
+        camera = np.array(
+            [[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]]
+        )
+        y, x = np.indices(frame.shape, np.float32)
+        pixels = np.stack((x, y), axis=-1).reshape(-1, 1, 2)
+        for coefficient in (-0.04, -0.10, 0.06):
+            with self.subTest(coefficient=coefficient):
+                distortion = np.array([coefficient, 0, 0, 0, 0])
+                mapping = cv2.undistortPoints(pixels, camera, distortion, P=camera)
+                data = jpeg(
+                    cv2.remap(
+                        frame,
+                        mapping.reshape(height, width, 2),
+                        None,
+                        cv2.INTER_LINEAR,
+                        borderValue=240,
+                    )
+                )
+                inspection = inspect_quality(data, self.settings)
+                self.assertTrue(inspection.report.accepted, inspection.report)
+                graded = grade_sheet(
+                    data, template, key, inspection, expected_exam_id=exam_id
+                )
+                self.assertEqual(graded.identity["student_ref"], student["id"])
+                self.assertAlmostEqual(
+                    graded.report["estimated_radial_coefficient"],
+                    coefficient,
+                    delta=0.012,
+                )
+                self.assertEqual(
+                    [answer["status"] for answer in graded.report["answers"]],
+                    ["correct", "incorrect", "blank", "correct"],
+                )
+                self.assertEqual(graded.report["objective_score"], 2)
+
     def test_new_style_section_fits_above_saved_question_coordinates(self):
         first = self.template.questions[0]
         earlier_question = first.model_copy(

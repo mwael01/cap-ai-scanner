@@ -72,22 +72,88 @@ class GradedSheet:
     identity: dict
 
 
-def _fit_sheet(
+@dataclass
+class _Alignment:
+    matrix: np.ndarray
+    max_error: float
+    rms_error: float
+
+
+def _ordered_corners(
     corners: tuple[np.ndarray, ...],
     ids: list[int],
     shape: tuple[int, ...],
-    target: np.ndarray,
-) -> tuple[np.ndarray, float] | None:
+) -> np.ndarray | None:
     if page_quad(corners, ids, shape) is None:
         return None
     by_id = dict(zip(ids, corners, strict=True))
-    source = np.concatenate([by_id[i].reshape(4, 2) for i in range(4)])
+    return np.concatenate([by_id[i].reshape(4, 2) for i in range(4)])
+
+
+def _fit_sheet(source: np.ndarray | None, target: np.ndarray) -> _Alignment | None:
+    if source is None:
+        return None
     matrix, _ = cv2.findHomography(source, target, method=0)
     if matrix is None or not np.isfinite(matrix).all():
         return None
     projected = cv2.perspectiveTransform(source.reshape(1, -1, 2), matrix)[0]
-    error = float(np.linalg.norm(projected - target, axis=1).max())
-    return (matrix, error) if error <= MAX_ALIGNMENT_ERROR_PX else None
+    squared_errors = np.square(projected - target).sum(axis=1)
+    if not np.isfinite(squared_errors).all():
+        return None
+    return _Alignment(
+        matrix, float(squared_errors.max() ** 0.5), float(squared_errors.mean() ** 0.5)
+    )
+
+
+def _refine_corners(gray: np.ndarray, source: np.ndarray) -> np.ndarray | None:
+    """Revisit just the 16 known corners in the original pixels."""
+    h, w = gray.shape
+    fine = source.copy().reshape(4, 4, 2)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 15, 0.01)
+    for marker in fine:
+        sides = np.linalg.norm(np.roll(marker, -1, axis=0) - marker, axis=1)
+        window = max(2, min(5, round(float(sides.min()) / 12)))
+        if np.any(marker < window) or np.any(marker >= (w - window, h - window)):
+            return None
+        cv2.cornerSubPix(
+            gray, marker.reshape(-1, 1, 2), (window, window), (-1, -1), criteria
+        )
+    return fine.reshape(-1, 2)
+
+
+def _recover_radial_alignment(
+    source: np.ndarray, target: np.ndarray, shape: tuple[int, int], baseline: _Alignment
+) -> tuple[_Alignment, np.ndarray, np.ndarray] | None:
+    """Estimate one bounded radial term while fitting the known planar marker layout."""
+    if baseline.rms_error < 0.9:
+        return None
+    h, w = shape
+    focal = max(w, h) / 2
+    camera = np.array([[focal, 0, (w - 1) / 2], [0, focal, (h - 1) / 2], [0, 0, 1]])
+    distortion = np.zeros(5)
+    best_coefficient, best_fit = 0.0, baseline
+    points = source.reshape(-1, 1, 2)
+    # Coarse and fine search over one parameter, with the optical center fixed
+    # to the frame center. A real calibration remains preferable.
+    for step, radius in ((0.025, 6), (0.005, 5)):
+        base = best_coefficient
+        for offset in range(-radius, radius + 1):
+            coefficient = round(base + offset * step, 3)
+            if coefficient == 0 or abs(coefficient) > 0.15:
+                continue
+            distortion[0] = coefficient
+            corrected = cv2.undistortPoints(points, camera, distortion, P=camera)
+            candidate = _fit_sheet(corrected.reshape(-1, 2), target)
+            if candidate is not None and candidate.rms_error < best_fit.rms_error:
+                best_coefficient, best_fit = coefficient, candidate
+    if (
+        abs(best_coefficient) < 0.012
+        or best_fit.rms_error > 0.55 * baseline.rms_error
+        or best_fit.max_error > 3.0
+    ):
+        return None
+    distortion[0] = best_coefficient
+    return best_fit, camera, distortion
 
 
 def warp_sheet(
@@ -95,7 +161,7 @@ def warp_sheet(
     template: Template,
     inspection: QualityInspection,
     calibration: Calibration | None,
-) -> tuple[np.ndarray, float]:
+) -> tuple[np.ndarray, float, float | None]:
     """Decode grayscale once; marker corners map to their exact print coordinates."""
     if not inspection.report.accepted:
         raise AlignmentError("Four consistent corner markers are required to grade")
@@ -127,22 +193,41 @@ def warp_sheet(
     target = np.asarray(
         [template.markers[str(i)].corners() for i in range(4)], np.float32
     ).reshape(-1, 2)
-    fit = _fit_sheet(corners, ids, gray.shape, target)
-    if fit is None:
+    source = _ordered_corners(corners, ids, gray.shape)
+    fit = _fit_sheet(source, target)
+    radial_coefficient = None
+    if template.packet and calibration is None and source is not None:
+        refined = _refine_corners(gray, source)
+        refined_fit = _fit_sheet(refined, target)
+        if refined is not None and refined_fit is not None:
+            recovered = _recover_radial_alignment(
+                refined, target, gray.shape, refined_fit
+            )
+            if recovered is not None:
+                fit, camera, distortion = recovered
+                gray = cv2.undistort(gray, camera, distortion)
+                radial_coefficient = float(distortion[0])
+            elif fit is None or refined_fit.max_error < fit.max_error:
+                fit = refined_fit
+    if fit is None or fit.max_error > MAX_ALIGNMENT_ERROR_PX:
         # A small error in reduced coordinates can be amplified when
         # straightening a steeply tilted sheet. Retry with native corners.
         corners, ids = detect_markers(gray)
-        fit = _fit_sheet(corners, ids, gray.shape, target)
-    if fit is None:
-        raise AlignmentError(
-            "Marker geometry does not match the selected template. Use the printed "
-            "sheet for the selected exam and flatten it with all four corners visible."
+        fit = _fit_sheet(_ordered_corners(corners, ids, gray.shape), target)
+    if fit is None or fit.max_error > MAX_ALIGNMENT_ERROR_PX:
+        guidance = (
+            "Check the active lens calibration with this camera."
+            if calibration is not None
+            else "Flatten the sheet and try lens calibration in Diagnostics."
         )
-    matrix, error = fit
+        raise AlignmentError(
+            "The four corner markers could not be aligned safely to the selected "
+            f"template. {guidance}"
+        )
     warped = cv2.warpPerspective(
-        gray, matrix, (template.width, template.height), borderValue=255
+        gray, fit.matrix, (template.width, template.height), borderValue=255
     )
-    return warped, round(error, 3)
+    return warped, round(fit.max_error, 3), radial_coefficient
 
 
 def classify_mark(ratio: float) -> str:
@@ -160,7 +245,9 @@ def grade_sheet(
     expected_exam_id: str | None = None,
 ) -> GradedSheet:
     started = perf_counter()
-    warped, alignment_error = warp_sheet(data, template, inspection, calibration)
+    warped, alignment_error, radial_coefficient = warp_sheet(
+        data, template, inspection, calibration
+    )
     warp_ms = (perf_counter() - started) * 1000
     qr_started = perf_counter()
     identity = read_identity(warped, template)
@@ -361,7 +448,9 @@ def grade_sheet(
             "crops": crops,
             "width": template.width,
             "height": template.height,
-            "undistortion_applied": calibration is not None,
+            "undistortion_applied": calibration is not None
+            or radial_coefficient is not None,
+            "estimated_radial_coefficient": radial_coefficient,
             "max_alignment_error_px": alignment_error,
             "mark_thresholds": {"unmarked_max": UNMARKED_MAX, "marked_min": MARKED_MIN},
             "warp_ms": round(warp_ms, 2),

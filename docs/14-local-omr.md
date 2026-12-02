@@ -153,10 +153,15 @@ distortion_coefficients: measured finite OpenCV coefficients (4, 5, or 8 values)
 Use real JSON with these fields. Relative paths resolve from `edge/`. Calibration
 is loaded for each grading request so a repaired file can recover without restart.
 Invalid/missing configured calibration fails visibly instead of silently skipping
-correction. When enabled, full-resolution grayscale is undistorted before fresh
-marker detection and warp. The response reports `undistortion_applied`.
-An identity-intrinsics test exercises this path, not a claim of optical calibration.
-Actual calibrated performance must be measured on the assembled rig.
+correction. With a lens profile, grading undistorts the full-resolution image
+and maps detected marker coordinates using the same profile.
+
+For personalized papers without a lens profile, grading can estimate a bounded
+radial correction from the four printed markers. It applies the estimate only
+when it substantially improves the fit and meets a stricter alignment
+tolerance. The report includes `undistortion_applied` and the
+`estimated_radial_coefficient` when an estimate was used. This per-page estimate
+is separate from the camera profile saved in Diagnostics.
 
 ## Verification record
 
