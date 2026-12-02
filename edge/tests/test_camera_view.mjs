@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cameraGeometry, rotateGrid } from "../edge_node/static/camera-view.js";
+import { cameraGeometry, rotateGrid, rotatePoint } from "../edge_node/static/camera-view.js";
 
 test("native images and A4 guides fit every rotation without stretching or cropping", () => {
   for (const [width, height] of [
@@ -58,4 +58,12 @@ test("lighting cells follow the viewed frame without changing saved sensor value
     [7, 8, 9],
   ]);
   assert.deepEqual(rotateGrid([], 90), []);
+});
+
+test("native marker coordinates rotate with the camera preview", () => {
+  const point = [0.125, 0.25];
+  assert.deepEqual(rotatePoint(point, 0), [0.125, 0.25]);
+  assert.deepEqual(rotatePoint(point, 90), [0.75, 0.125]);
+  assert.deepEqual(rotatePoint(point, 180), [0.875, 0.75]);
+  assert.deepEqual(rotatePoint(point, 270), [0.25, 0.875]);
 });

@@ -1,4 +1,4 @@
-import { orientImage } from "./camera-view.js";
+import { orientImage, rotatePoint } from "./camera-view.js";
 
 const $ = (id) => document.getElementById(id);
 const exam = $("target-exam");
@@ -10,10 +10,11 @@ const phases = {
   waiting_for_paper: "Waiting for paper",
   moving: "Hold the paper still",
   hold_still: "Paper detected",
-  confirming_markers: "Checking markers",
   markers_missing: "Check corner markers",
+  invalid_markers: "Check page alignment",
   remove_paper: "Remove the captured page",
   queue_full: "Queue full",
+  storage_unavailable: "Capture storage needs attention",
   unavailable: "Camera needs attention",
 };
 const gradingStates = {
@@ -139,6 +140,13 @@ function orientPreview() {
   $("camera-viewer").classList.toggle("portrait-preview", layout.aspect < 1);
   $("frame-guide").style.width = `${layout.guideWidth}%`;
   $("frame-guide").style.height = `${layout.guideHeight}%`;
+  $("live-markers").replaceChildren(
+    ...(status.options.enabled ? (status.markers ?? []) : []).map(({ points }) => {
+      const box = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+      box.setAttribute("points", points.map((point) => rotatePoint(point, status.preview_rotation).join(",")).join(" "));
+      return box;
+    }),
+  );
 }
 
 function showStatus(next) {

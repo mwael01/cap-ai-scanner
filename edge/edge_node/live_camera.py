@@ -110,7 +110,10 @@ class UsbStream:
             self.condition.notify_all()
 
     def _preview(self, jpeg: bytes) -> bytes:
-        frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        frame = cv2.imdecode(
+            np.frombuffer(jpeg, np.uint8),
+            cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION,
+        )
         if frame is None:
             raise CameraError("Could not decode camera preview.")
         scale = min(640 / frame.shape[1], 480 / frame.shape[0], 1)

@@ -159,14 +159,14 @@ class PaperGateTests(unittest.TestCase):
         self.paper = self.empty.copy()
         self.paper[12:123, 80:160] = 240
 
-    def test_empty_static_scene_skips_repeated_contours_and_markers(self):
+    def test_empty_static_scene_limits_marker_probes(self):
         gate = PaperGate(0.4)
         for i in range(100):
             self.assertEqual(
                 gate.update(self.empty, i * 0.25).phase, "waiting_for_paper"
             )
         self.assertEqual(gate.outline_checks, 1)
-        self.assertEqual(gate.marker_checks, 0)
+        self.assertEqual(gate.marker_checks, 13)
 
     def test_stability_latch_and_removal_prevent_duplicate_capture(self):
         gate = PaperGate(0.4)
@@ -176,13 +176,25 @@ class PaperGateTests(unittest.TestCase):
         self.assertTrue(gate.update(self.paper, 1.75).confirm_markers)
         gate.latch()
         for i in range(20):
-            self.assertFalse(gate.update(self.paper, 2 + i * 0.25).confirm_markers)
+            now = 2 + i * 0.25
+            decision = gate.update(self.paper, now)
+            self.assertEqual(decision.phase, "remove_paper")
+            if decision.confirm_markers:
+                gate.observe_removal(True, now)
         self.assertEqual(gate.update(self.empty, 8).phase, "moving")
-        gate.update(self.empty, 8.25)
-        self.assertEqual(gate.update(self.empty, 9.5).phase, "waiting_for_paper")
+        for now, visible in (
+            (8.25, False),
+            (8.75, True),
+            (9.25, False),
+            (10.25, False),
+        ):
+            self.assertTrue(gate.update(self.empty, now).confirm_markers)
+            gate.observe_removal(visible, now)
+            self.assertEqual(gate.latched, now < 10.25)
+        self.assertEqual(gate.update(self.empty, 10.5).phase, "waiting_for_paper")
         self.assertFalse(gate.latched)
 
-    def test_missing_markers_retry_only_after_movement(self):
+    def test_missing_markers_can_retry_without_movement_at_a_bounded_rate(self):
         gate = PaperGate(0.4)
         gate.update(self.paper, 0)
         self.assertTrue(gate.update(self.paper, 0.5).confirm_markers)
@@ -192,7 +204,7 @@ class PaperGateTests(unittest.TestCase):
             self.assertEqual(
                 gate.update(self.paper, 1 + i * 0.25).phase, "markers_missing"
             )
-        self.assertEqual(gate.marker_checks, checks)
+        self.assertEqual(gate.marker_checks, checks + 2)
         gate.update(self.empty, 8)
         self.assertEqual(gate.update(self.empty, 8.5).phase, "waiting_for_paper")
 
@@ -374,10 +386,14 @@ class QueueTests(unittest.TestCase):
                 pixels = render_paper(
                     template, exam["id"], student, attempt, page, marks
                 )
-                frame = usb_camera_frame(pixels, skewed=True)
+                frame = usb_camera_frame(pixels, skewed=True, background=255)
                 if page == 2:
                     frame = cv2.rotate(frame, cv2.ROTATE_180)
                 source.data = jpeg(frame)
+                thumbnail = cv2.imdecode(
+                    np.frombuffer(source.data, np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8
+                )
+                self.assertIsNone(PaperGate.outline(thumbnail))
                 expected_pages = [2] if page == 2 else [1, 2]
                 wait_for(
                     lambda expected_pages=expected_pages: any(
@@ -387,9 +403,12 @@ class QueueTests(unittest.TestCase):
                     ),
                     timeout=8,
                 )
+                markers = client.get("/scanner/status").json()["markers"]
+                self.assertEqual({marker["id"] for marker in markers}, {0, 1, 2, 3})
+                self.assertTrue(all(len(marker["points"]) == 4 for marker in markers))
                 if page == 2:
                     self.assertIsNone(app.state.store.get_submission(attempt))
-                    source.data = empty
+                    source.data = jpeg(np.full_like(frame, 255))
                     wait_for(lambda: not scanner.gate.latched)
             self.assertEqual(len(scanner.queue.summary()["jobs"]), 3)
             saved = client.get(

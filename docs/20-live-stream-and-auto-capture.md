@@ -15,8 +15,9 @@ rotation for a physically quarter-turned camera while retaining native captures.
 2. Select **Start scanning**. The Pi keeps the selected exam and scan state
    across browser sessions. Open **Show live preview** to align the page if needed.
 3. Insert a well-lit exam with all four printed ArUco IDs **0–3** visible. Hold it
-   still for approximately 0.8 seconds. The page outline must also fit inside the
-   camera frame. Incorrect marker geometry or missing IDs prevents automatic capture.
+   still for approximately 0.8 seconds. The live preview draws boxes around
+   recognized markers. A steady page can be captured when its outer edge blends
+   into the background. Incorrect marker geometry or missing IDs prevents capture.
 4. The Pi saves the original full-resolution JPEG and publishes a pending queue
    record. Remove the sheet before inserting another. Holding a sheet still cannot
    repeatedly queue it. Brief marker occlusion is not treated as sheet removal.
@@ -42,10 +43,11 @@ use the shared camera stream. Existing APIs are available through `/docs`.
 - Preview defaults to 10 FPS, fits within 640×480, and uses JPEG quality 75. Preview
   is encoded once and shared by up to four viewers. Each consumer takes the latest
   frame; a slow connection does not build a frame backlog.
-- Motion checks use JPEG grayscale thumbnails reduced by eight. Stable empty
-  scenes skip repeated contour and marker searches. A plausible stationary page
-  is the only path to half-resolution ArUco confirmation. Missing markers are
-  retried after scene movement rather than in an expensive constant loop.
+- Motion checks use JPEG grayscale thumbnails reduced by eight. Stable scenes
+  receive a bounded ArUco check every two seconds, even without a visible paper
+  outline. Scene changes can trigger an earlier retry. After capture, brief
+  outages of individual markers keep the current page latched. The scanner
+  re-arms after the expected markers have been absent for at least one second.
 - Full quality checks and OMR run only after a confirmed frame is queued or an
   operator explicitly requests a manual test/grade. Scanner events push cached
   state and periodic telemetry; these updates do not trigger camera checks.

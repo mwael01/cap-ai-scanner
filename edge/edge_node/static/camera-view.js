@@ -28,6 +28,11 @@ export function orientImage(image, rotation, width, height) {
   return geometry;
 }
 
+export function rotatePoint([x, y], rotation) {
+  for (let turns = 0; turns < rotation / 90; turns++) [x, y] = [1 - y, x];
+  return [x, y];
+}
+
 export function rotateGrid(grid, rotation) {
   if (!grid.length) return [];
   let result = grid.map((row) => [...row]);

@@ -5,6 +5,10 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+MARKER_PROBE_INTERVAL = 2.0
+REMOVAL_PROBE_INTERVAL = 0.5
+REMOVAL_HOLD = 1.0
+
 
 @dataclass
 class PaperDecision:
@@ -23,6 +27,7 @@ class PaperGate:
         self.stable_since: float | None = None
         self.absent_since: float | None = None
         self.blocked_frame: np.ndarray | None = None
+        self.last_probe = float("-inf")
         self.outline_checks = 0
         self.marker_checks = 0
 
@@ -78,7 +83,10 @@ class PaperGate:
             self.dirty = True
             self.blocked_frame = None
             self.stable_since = self.absent_since = None
+            self.last_probe = float("-inf")
             return PaperDecision("moving", motion_fraction=round(motion, 4))
+        if self.latched:
+            return self._probe(now, REMOVAL_PROBE_INTERVAL, "remove_paper")
         if self.blocked_frame is not None:
             # Uncovering a marker can change far less than the whole-page
             # motion threshold. Compare against the failed frame so slow
@@ -86,54 +94,55 @@ class PaperGate:
             if self.blocked_frame.shape == gray.shape and (
                 np.mean(cv2.absdiff(gray, self.blocked_frame) > 18) < 0.001
             ):
-                return PaperDecision("markers_missing")
+                return self._probe(now, MARKER_PROBE_INTERVAL, "markers_missing")
             self.blocked_frame = None
             self.dirty = True
             self.stable_since = None
-        if not self.dirty and self.quad is None and not self.latched:
-            return PaperDecision("waiting_for_paper")
-        if not self.dirty and self.latched and self.absent_since is None:
-            return PaperDecision("remove_paper")
-        self.outline_checks += 1
-        quad = self.outline(gray)
-        self.dirty = False
-        if quad is None:
-            self.quad = None
-            self.stable_since = None
-            if self.latched:
-                self.absent_since = (
-                    now if self.absent_since is None else self.absent_since
-                )
-                if now - self.absent_since < 1:
-                    return PaperDecision("remove_paper")
-                self.latched = False
-                self.absent_since = None
-            return PaperDecision("waiting_for_paper")
-        self.absent_since = None
-        if self.latched:
-            self.quad = quad
-            return PaperDecision("remove_paper")
+            self.last_probe = float("-inf")
+        # A visible outline gives earlier guidance, but paper on a light backing
+        # or against the edge of the frame can still have four usable markers.
+        quad = self.quad
+        if self.dirty or quad is not None:
+            self.outline_checks += 1
+            quad = self.outline(gray)
+            self.dirty = False
         # Contour tracing can start at a different vertex on successive frames.
         # Match cyclic orders before interpreting that as physical page movement.
-        if self.quad is not None:
+        if quad is not None and self.quad is not None:
             quad = min(
                 (np.roll(quad, shift, axis=0) for shift in range(4)),
                 key=lambda points: float(
                     np.linalg.norm(self.quad - points, axis=1).mean()
                 ),
             )
-        if (
-            self.quad is None
-            or float(np.linalg.norm(self.quad - quad, axis=1).mean()) > 3
-        ):
-            self.stable_since = now
+            if float(np.linalg.norm(self.quad - quad, axis=1).mean()) > 3:
+                self.stable_since = now
         self.quad = quad
         self.stable_since = now if self.stable_since is None else self.stable_since
+        phase = "hold_still" if quad is not None else "waiting_for_paper"
         if now - self.stable_since < self.stable_s:
-            return PaperDecision("hold_still")
+            return PaperDecision(phase)
+        return self._probe(now, MARKER_PROBE_INTERVAL, phase)
+
+    def _probe(self, now: float, interval: float, phase: str) -> PaperDecision:
+        if now - self.last_probe < interval:
+            return PaperDecision(phase)
+        self.last_probe = now
         self.marker_checks += 1
-        return PaperDecision("confirming_markers", confirm_markers=True)
+        return PaperDecision(phase, confirm_markers=True)
 
     def missing_markers(self) -> None:
-        # Retry after movement; static scenes do not run full-frame detection loops.
         self.blocked_frame = self.previous
+
+    def observe_removal(self, has_page_marker: bool, now: float) -> None:
+        if has_page_marker:
+            self.absent_since = None
+            return
+        if self.absent_since is None:
+            self.absent_since = now
+        elif now - self.absent_since >= REMOVAL_HOLD:
+            self.latched = False
+            self.absent_since = self.stable_since = None
+            self.quad = None
+            self.dirty = True
+            self.last_probe = float("-inf")

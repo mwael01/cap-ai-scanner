@@ -27,7 +27,7 @@ from edge_node.config import Settings
 from edge_node.layout import GradeRequest, Schema
 from edge_node.local_store import StorageError
 from edge_node.paper_gate import PaperGate
-from edge_node.quality import marker_frame, page_quad
+from edge_node.quality import EXPECTED_IDS, marker_frame, page_quad
 
 
 class ScannerOptions(Schema):
@@ -65,6 +65,7 @@ class Scanner:
         self.version = 0
         self.phase = "paused"
         self.detail: str | None = None
+        self.markers: list[dict] = []
         self.summary = self.queue.summary()
         self.threads: list[Thread] = []
         self.display: Any = None
@@ -143,6 +144,13 @@ class Scanner:
             self.version += 1
             self.condition.notify_all()
 
+    def set_markers(self, markers: list[dict]) -> None:
+        with self.condition:
+            if markers != self.markers:
+                self.markers = markers
+                self.version += 1
+                self.condition.notify_all()
+
     def status(self) -> dict:
         try:
             provider = self.camera()
@@ -156,6 +164,7 @@ class Scanner:
                 "preview_rotation": self.preview_rotation(),
                 "phase": self.phase,
                 "detail": self.detail,
+                "markers": self.markers,
                 "stream": stream,
                 "outline_checks": self.gate.outline_checks,
                 "marker_checks": self.gate.marker_checks,
@@ -170,6 +179,7 @@ class Scanner:
         with self.condition:
             self.queue.set_setting("options", options.model_dump())
             self.options = options
+            self.markers = []
             self.version += 1
             self.condition.notify_all()
         self._sync_lighting()
@@ -178,7 +188,8 @@ class Scanner:
     def _detect(self) -> None:
         last_sequence = -1
         while not self.stop.wait(1 / self.settings.paper_detection_hz):
-            if not self.options.enabled:
+            options = self.options
+            if not options.enabled:
                 continue
             try:
                 provider = self.camera()
@@ -199,50 +210,91 @@ class Scanner:
                 )
                 if gray is None:
                     raise CameraError("Could not decode motion thumbnail.")
-                previous_latch = self.gate.latched
-                decision = self.gate.update(gray, monotonic())
-                if previous_latch != self.gate.latched:
-                    self.queue.set_setting("paper_latched", self.gate.latched)
-                if decision.phase != "markers_missing":
-                    self.set_phase(decision.phase)
+                now = monotonic()
+                decision = self.gate.update(gray, now)
+                if decision.phase == "moving":
+                    self.set_markers([])
                 if not decision.confirm_markers:
+                    if decision.phase not in ("markers_missing", "remove_paper"):
+                        self.set_phase(decision.phase)
                     continue
-                # Only a stationary, plausible paper candidate reaches ArUco work.
                 width, height = jpeg_dimensions(data)
                 marker_gray, corners, ids = marker_frame(data, width, height)
+                if options is not self.options:
+                    continue
+                height_px, width_px = marker_gray.shape
+                scale = np.array([width_px, height_px])
+                self.set_markers(
+                    [
+                        {
+                            "id": marker_id,
+                            "points": (points.reshape(4, 2) / scale).round(4).tolist(),
+                        }
+                        for marker_id, points in zip(ids, corners, strict=True)
+                        if marker_id in EXPECTED_IDS
+                    ]
+                )
+                page_ids = set(ids).intersection(EXPECTED_IDS)
+                if self.gate.latched:
+                    self.gate.observe_removal(bool(page_ids), now)
+                    if not self.gate.latched:
+                        try:
+                            self.queue.set_setting("paper_latched", False)
+                        except sqlite3.Error:
+                            self.gate.latch()
+                            raise
+                        self.set_phase("waiting_for_paper")
+                    else:
+                        self.set_phase(
+                            "remove_paper", "Remove the captured page to scan another."
+                        )
+                    continue
                 if page_quad(corners, ids, marker_gray.shape) is None:
                     self.gate.missing_markers()
-                    self.set_phase(
-                        "markers_missing",
-                        "Keep one sheet in view with all four ArUco markers visible.",
-                    )
+                    missing = sorted(set(EXPECTED_IDS) - page_ids)
+                    if missing and (page_ids or self.gate.quad is not None):
+                        self.set_phase(
+                            "markers_missing",
+                            f"Missing corner markers {', '.join(map(str, missing))}. "
+                            "Keep the printed corners visible and hold the page still.",
+                        )
+                    elif missing:
+                        self.set_phase("waiting_for_paper")
+                    else:
+                        self.set_phase(
+                            "invalid_markers",
+                            "Center one sheet closer to the camera with all four "
+                            "corners visible.",
+                        )
                     continue
-                self.queue.require_capacity()
                 image = CapturedImage(data, width, height, 0, False, "usb")
                 # Snapshot exactly the full-resolution frame whose corners passed.
-                options = self.options
-                if not options.enabled:
-                    continue
-                self.queue.enqueue(
-                    image,
-                    {
-                        "exam_id": options.exam_id,
-                        "frame_sequence": sequence,
-                        "confirmed_marker_ids": sorted(ids),
-                        "capture_method": "confirmed_stream_frame",
-                        "preview_rotation": self.preview_rotation(),
-                    },
-                )
-                self.gate.latch()
+                with self.condition:
+                    if options is not self.options:
+                        continue
+                    self.queue.enqueue(
+                        image,
+                        {
+                            "exam_id": options.exam_id,
+                            "frame_sequence": sequence,
+                            "confirmed_marker_ids": sorted(ids),
+                            "capture_method": "confirmed_stream_frame",
+                            "preview_rotation": self.preview_rotation(),
+                        },
+                    )
+                    self.gate.latch()
                 self.set_phase(
                     "remove_paper",
                     "Captured once. Remove this sheet before inserting the next one.",
                 )
-                self.refresh()
                 self.wake.set()
+                self.refresh()
             except QueueFull as exc:
                 self.set_phase("queue_full", str(exc))
-            except (CameraError, StorageError, OSError, cv2.error, ValueError) as exc:
+            except (StorageError, sqlite3.Error) as exc:
+                self.set_phase("storage_unavailable", str(exc))
+            except (CameraError, OSError, cv2.error, ValueError) as exc:
+                self.set_markers([])
                 self.set_phase("unavailable", str(exc))
 
     def _analyze(self) -> None:
