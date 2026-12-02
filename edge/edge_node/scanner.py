@@ -24,10 +24,52 @@ from edge_node.camera import (
 )
 from edge_node.capture_queue import CaptureQueue, QueueFull
 from edge_node.config import Settings
-from edge_node.layout import GradeRequest, Schema
+from edge_node.layout import GradeRequest, Schema, Template
 from edge_node.local_store import StorageError
 from edge_node.paper_gate import PaperGate
 from edge_node.quality import EXPECTED_IDS, marker_frame, page_quad
+from edge_node.student_identity import read_identity_region
+
+PAPER_ID_CHECK_INTERVAL = 1.0
+PaperKey = tuple[str, str, int]
+
+
+def read_page_key(
+    data: bytes,
+    shape: tuple[int, int],
+    quad: np.ndarray,
+    template: Template,
+    exam_id: str,
+) -> PaperKey | None:
+    """Warp just the printed QR region from the marker centers."""
+    qr = template.qr_zone
+    if not template.packet or qr is None:
+        return None
+    gray = cv2.imdecode(
+        np.frombuffer(data, np.uint8),
+        cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION,
+    )
+    if gray is None:
+        return None
+    scale = np.array([gray.shape[1] / shape[1], gray.shape[0] / shape[0]])
+    source = (quad * scale).astype(np.float32)
+    target = np.float32(
+        [
+            np.mean(template.markers[str(marker_id)].corners(), axis=0)
+            for marker_id in EXPECTED_IDS
+        ]
+    ) - np.float32([qr.x, qr.y])
+    matrix = cv2.getPerspectiveTransform(source, target)
+    region = cv2.warpPerspective(gray, matrix, (qr.width, qr.height), borderValue=255)
+    paper = read_identity_region(region, packet=True).get("paper")
+    if (
+        paper
+        and paper["exam_id"] == exam_id
+        and paper["page_count"] == template.page_count
+        and 1 <= paper["page"] <= template.page_count
+    ):
+        return paper["exam_id"], paper["attempt_id"], paper["page"]
+    return None
 
 
 class ScannerOptions(Schema):
@@ -42,9 +84,11 @@ class Scanner:
         camera: Callable[[], Camera],
         process: Callable[[dict, CapturedImage], dict],
         preview_rotation: Callable[[], int] = lambda: 0,
+        paper_template: Callable[[str], Template | None] = lambda _: None,
     ) -> None:
         self.settings, self.camera, self.process = settings, camera, process
         self.preview_rotation = preview_rotation
+        self.paper_template = paper_template
         self.queue = CaptureQueue(
             settings.local_db_path.parent / "capture_queue",
             settings.capture_queue_limit,
@@ -59,6 +103,8 @@ class Scanner:
             settings.paper_stable_s,
             latched=self.queue.get_setting("paper_latched", False),
         )
+        stored_key = self.queue.get_setting("latched_paper")
+        self.latched_paper: PaperKey | None = tuple(stored_key) if stored_key else None
         self.stop = Event()
         self.wake = Event()
         self.condition = Condition()
@@ -187,6 +233,9 @@ class Scanner:
 
     def _detect(self) -> None:
         last_sequence = -1
+        last_key_check = float("-inf")
+        candidate: PaperKey | None = None
+        candidate_since = 0.0
         while not self.stop.wait(1 / self.settings.paper_detection_hz):
             options = self.options
             if not options.enabled:
@@ -214,6 +263,7 @@ class Scanner:
                 decision = self.gate.update(gray, now)
                 if decision.phase == "moving":
                     self.set_markers([])
+                    candidate = None
                 if not decision.confirm_markers:
                     if decision.phase not in ("markers_missing", "remove_paper"):
                         self.set_phase(decision.phase)
@@ -235,7 +285,34 @@ class Scanner:
                     ]
                 )
                 page_ids = set(ids).intersection(EXPECTED_IDS)
-                if self.gate.latched:
+                quad = page_quad(corners, ids, marker_gray.shape)
+                key = None
+                checked_key = (
+                    options.exam_id is not None
+                    and quad is not None
+                    and (
+                        not self.gate.latched
+                        or now - last_key_check >= PAPER_ID_CHECK_INTERVAL
+                    )
+                )
+                if checked_key:
+                    last_key_check = now
+                    template = self.paper_template(options.exam_id)
+                    if template is not None:
+                        key = read_page_key(
+                            data, marker_gray.shape, quad, template, options.exam_id
+                        )
+                new_page_ready = False
+                if self.gate.latched and (checked_key or quad is None):
+                    if key is None or key == self.latched_paper:
+                        candidate = None
+                    elif key != candidate:
+                        candidate, candidate_since = key, now
+                    else:
+                        new_page_ready = (
+                            now - candidate_since >= self.settings.paper_stable_s
+                        )
+                if self.gate.latched and not new_page_ready:
                     self.gate.observe_removal(bool(page_ids), now)
                     if not self.gate.latched:
                         try:
@@ -244,12 +321,14 @@ class Scanner:
                             self.gate.latch()
                             raise
                         self.set_phase("waiting_for_paper")
+                        candidate = None
                     else:
                         self.set_phase(
-                            "remove_paper", "Remove the captured page to scan another."
+                            "remove_paper",
+                            "Replace the captured page, keeping the next QR visible.",
                         )
                     continue
-                if page_quad(corners, ids, marker_gray.shape) is None:
+                if quad is None:
                     self.gate.missing_markers()
                     missing = sorted(set(EXPECTED_IDS) - page_ids)
                     if missing and (page_ids or self.gate.quad is not None):
@@ -280,12 +359,15 @@ class Scanner:
                             "confirmed_marker_ids": sorted(ids),
                             "capture_method": "confirmed_stream_frame",
                             "preview_rotation": self.preview_rotation(),
+                            "paper_key": key,
                         },
                     )
                     self.gate.latch()
+                    self.latched_paper = key
+                    candidate = None
                 self.set_phase(
                     "remove_paper",
-                    "Captured once. Remove this sheet before inserting the next one.",
+                    "Page captured. Replace it with the next page.",
                 )
                 self.wake.set()
                 self.refresh()
@@ -352,8 +434,18 @@ def install_scanner(
     camera: Callable[[], Camera],
     processor: Callable[[dict, CapturedImage], dict],
 ) -> Scanner:
+    def selected_paper(exam_id: str) -> Template | None:
+        exam = app.state.store.get_exam(exam_id)
+        if exam is None or exam["template_id"] != "a4-packet-v1":
+            return None
+        return Template.model_validate(exam["template"])
+
     scanner = Scanner(
-        settings, camera, processor, lambda: app.state.preview_orientation.rotation
+        settings,
+        camera,
+        processor,
+        lambda: app.state.preview_orientation.rotation,
+        selected_paper,
     )
 
     @app.get("/scanner/status")

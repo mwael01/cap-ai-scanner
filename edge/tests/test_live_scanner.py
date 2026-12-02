@@ -387,8 +387,6 @@ class QueueTests(unittest.TestCase):
                     template, exam["id"], student, attempt, page, marks
                 )
                 frame = usb_camera_frame(pixels, skewed=True, background=255)
-                if page == 2:
-                    frame = cv2.rotate(frame, cv2.ROTATE_180)
                 source.data = jpeg(frame)
                 thumbnail = cv2.imdecode(
                     np.frombuffer(source.data, np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8
@@ -408,8 +406,11 @@ class QueueTests(unittest.TestCase):
                 self.assertTrue(all(len(marker["points"]) == 4 for marker in markers))
                 if page == 2:
                     self.assertIsNone(app.state.store.get_submission(attempt))
-                    source.data = jpeg(np.full_like(frame, 255))
-                    wait_for(lambda: not scanner.gate.latched)
+                    self.assertTrue(scanner.gate.latched)
+                    self.assertEqual(
+                        scanner.queue.get_setting("latched_paper"),
+                        [exam["id"], attempt, 2],
+                    )
             self.assertEqual(len(scanner.queue.summary()["jobs"]), 3)
             saved = client.get(
                 "/submissions/local", params={"exam_id": exam["id"]}
@@ -422,3 +423,5 @@ class QueueTests(unittest.TestCase):
             report = app.state.store.get_submission(attempt)
             self.assertEqual(len(report["grading"]["answers"]), 6)
             self.assertEqual(report["paper_status"]["received_pages"], [1, 2])
+            time.sleep(1.3)
+            self.assertEqual(len(scanner.queue.summary()["jobs"]), 3)

@@ -46,7 +46,12 @@ def encode_qr(payload: str, size: int, *, integer_modules: bool = False) -> np.n
 def read_identity(warped: np.ndarray, template: Template) -> dict:
     if template.qr_zone is None:
         return {"status": "missing", "student_ref": None}
-    gray = warped[template.qr_zone.slices()]
+    return read_identity_region(
+        warped[template.qr_zone.slices()], packet=template.packet
+    )
+
+
+def read_identity_region(gray: np.ndarray, *, packet: bool) -> dict:
     detector = cv2.QRCodeDetector()
     found, values, points, _ = detector.detectAndDecodeMulti(gray)
     if points is not None and len(points) > 1:
@@ -91,7 +96,7 @@ def read_identity(warped: np.ndarray, template: Template) -> dict:
             "status": "unreadable" if points is not None else "missing",
             "student_ref": None,
         }
-    if template.packet:
+    if packet:
         match = re.fullmatch(
             re.escape(PAPER_PREFIX)
             + r"([0-9A-F]{32}):([0-9A-F]{32}):([0-9A-F]{32}):(\d{1,2}):(\d{1,2})",

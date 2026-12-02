@@ -119,6 +119,10 @@ class CaptureQueue:
                 db.execute(
                     "INSERT OR REPLACE INTO settings VALUES('paper_latched','true')"
                 )
+                db.execute(
+                    "INSERT OR REPLACE INTO settings VALUES('latched_paper',?)",
+                    (json.dumps(metadata.get("paper_key")),),
+                )
             return self.get(job_id)
 
     def next(self) -> dict | None:

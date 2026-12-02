@@ -12,7 +12,7 @@ const phases = {
   hold_still: "Paper detected",
   markers_missing: "Check corner markers",
   invalid_markers: "Check page alignment",
-  remove_paper: "Remove the captured page",
+  remove_paper: "Ready for the next page",
   queue_full: "Queue full",
   storage_unavailable: "Capture storage needs attention",
   unavailable: "Camera needs attention",
@@ -164,7 +164,7 @@ function showStatus(next) {
     : armed && !validTarget
       ? "Pause and select the current exam version."
       : armed
-        ? next.detail || "Keep all four markers visible. Remove each page after capture."
+        ? next.detail || "Keep all four markers visible and replace each captured page."
         : "Select a saved exam and start scanning.";
   orientPreview();
   showCaptures();

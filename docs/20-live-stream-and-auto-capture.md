@@ -20,8 +20,9 @@ rotation for a physically quarter-turned camera while retaining native captures.
    into the background. Tilted sheets can be straightened if all four markers
    are readable and fit the printed layout.
 4. The Pi saves the original full-resolution JPEG and publishes a pending queue
-   record. Remove the sheet before inserting another. Holding a sheet still cannot
-   repeatedly queue it. Brief marker occlusion is not treated as sheet removal.
+   record. Replace it with the next sheet. A different, stable QR for the target
+   exam can trigger capture without a one-second empty gap between pages. Holding
+   the same sheet still does not queue it again.
 5. **Recent page scans** shows processing state and links to the original and
    annotated evidence. The Pi checks the QR against the target exam version,
    links the student, and scores multiple-choice and true/false questions locally.
