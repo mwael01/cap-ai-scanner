@@ -17,7 +17,8 @@ rotation for a physically quarter-turned camera while retaining native captures.
 3. Insert a well-lit exam with all four printed ArUco IDs **0–3** visible. Hold it
    still for approximately 0.8 seconds. The live preview draws boxes around
    recognized markers. A steady page can be captured when its outer edge blends
-   into the background. Incorrect marker geometry or missing IDs prevents capture.
+   into the background. Tilted sheets can be straightened if all four markers
+   are readable and fit the printed layout.
 4. The Pi saves the original full-resolution JPEG and publishes a pending queue
    record. Remove the sheet before inserting another. Holding a sheet still cannot
    repeatedly queue it. Brief marker occlusion is not treated as sheet removal.
@@ -51,6 +52,11 @@ use the shared camera stream. Existing APIs are available through `/docs`.
 - Full quality checks and OMR run only after a confirmed frame is queued or an
   operator explicitly requests a manual test/grade. Scanner events push cached
   state and periodic telemetry; these updates do not trigger camera checks.
+- When a strongly tilted page loses far-corner markers at reduced resolution,
+  the scanner retries at native resolution. Grading also retries alignment with
+  native marker coordinates when the first fit exceeds the template tolerance.
+  If alignment still fails, flatten the page and check that the printed exam
+  matches the selected version.
 - A stalled/disconnected camera worker is killed and restarted. Old frames cannot
   satisfy a new snapshot request. There is no automatic fallback to demo images.
 - With automatic capture paused and no preview viewers or snapshot requests, the

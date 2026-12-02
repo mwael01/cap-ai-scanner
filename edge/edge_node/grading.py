@@ -11,11 +11,12 @@ from pydantic import Field, ValidationError, model_validator
 
 from edge_node.camera import CameraError
 from edge_node.layout import Schema, Template
-from edge_node.quality import QualityInspection, page_quad
+from edge_node.quality import QualityInspection, detect_markers, page_quad
 from edge_node.student_identity import PACKET_QR_ZONE, read_identity
 
 UNMARKED_MAX = 0.08
 MARKED_MIN = 0.30
+MAX_ALIGNMENT_ERROR_PX = 6.0
 
 
 class AlignmentError(CameraError):
@@ -71,6 +72,24 @@ class GradedSheet:
     identity: dict
 
 
+def _fit_sheet(
+    corners: tuple[np.ndarray, ...],
+    ids: list[int],
+    shape: tuple[int, ...],
+    target: np.ndarray,
+) -> tuple[np.ndarray, float] | None:
+    if page_quad(corners, ids, shape) is None:
+        return None
+    by_id = dict(zip(ids, corners, strict=True))
+    source = np.concatenate([by_id[i].reshape(4, 2) for i in range(4)])
+    matrix, _ = cv2.findHomography(source, target, method=0)
+    if matrix is None or not np.isfinite(matrix).all():
+        return None
+    projected = cv2.perspectiveTransform(source.reshape(1, -1, 2), matrix)[0]
+    error = float(np.linalg.norm(projected - target, axis=1).max())
+    return (matrix, error) if error <= MAX_ALIGNMENT_ERROR_PX else None
+
+
 def warp_sheet(
     data: bytes,
     template: Template,
@@ -78,6 +97,8 @@ def warp_sheet(
     calibration: Calibration | None,
 ) -> tuple[np.ndarray, float]:
     """Decode grayscale once; marker corners map to their exact print coordinates."""
+    if not inspection.report.accepted:
+        raise AlignmentError("Four consistent corner markers are required to grade")
     gray = cv2.imdecode(
         np.frombuffer(data, np.uint8),
         cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION,
@@ -91,31 +112,33 @@ def warp_sheet(
                 "Lens calibration resolution differs from this capture. "
                 "Recalibrate at the active camera resolution."
             )
-        gray = cv2.undistort(
-            gray,
-            np.asarray(calibration.camera_matrix, dtype=np.float64),
-            np.asarray(calibration.distortion_coefficients, dtype=np.float64),
+        camera_matrix = np.asarray(calibration.camera_matrix, dtype=np.float64)
+        coefficients = np.asarray(calibration.distortion_coefficients, dtype=np.float64)
+        gray = cv2.undistort(gray, camera_matrix, coefficients)
+        corners = tuple(
+            item.reshape(1, 4, 2)
+            for item in cv2.undistortPoints(
+                np.concatenate(corners).reshape(-1, 1, 2),
+                camera_matrix,
+                coefficients,
+                P=camera_matrix,
+            ).reshape(-1, 4, 2)
         )
-        detector = cv2.aruco.ArucoDetector(
-            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        )
-        detected, marker_ids, _ = detector.detectMarkers(gray[::2, ::2])
-        corners = tuple(c * 2 for c in detected)
-        ids = [] if marker_ids is None else marker_ids.flatten().tolist()
-    if not inspection.report.accepted or page_quad(corners, ids, gray.shape) is None:
-        raise AlignmentError("Four consistent corner markers are required to grade")
-    by_id = dict(zip(ids, corners, strict=True))
-    source = np.concatenate([by_id[i].reshape(4, 2) for i in range(4)])
     target = np.asarray(
         [template.markers[str(i)].corners() for i in range(4)], np.float32
     ).reshape(-1, 2)
-    matrix, _ = cv2.findHomography(source, target, method=0)
-    if matrix is None or not np.isfinite(matrix).all():
-        raise AlignmentError("Cannot align the selected template")
-    projected = cv2.perspectiveTransform(source.reshape(1, -1, 2), matrix)[0]
-    error = float(np.linalg.norm(projected - target, axis=1).max())
-    if error > 6.0:
-        raise AlignmentError("Marker geometry does not match the selected template")
+    fit = _fit_sheet(corners, ids, gray.shape, target)
+    if fit is None:
+        # A small error in reduced coordinates can be amplified when
+        # straightening a steeply tilted sheet. Retry with native corners.
+        corners, ids = detect_markers(gray)
+        fit = _fit_sheet(corners, ids, gray.shape, target)
+    if fit is None:
+        raise AlignmentError(
+            "Marker geometry does not match the selected template. Use the printed "
+            "sheet for the selected exam and flatten it with all four corners visible."
+        )
+    matrix, error = fit
     warped = cv2.warpPerspective(
         gray, matrix, (template.width, template.height), borderValue=255
     )

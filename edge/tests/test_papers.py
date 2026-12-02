@@ -10,14 +10,15 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import cv2
+import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from edge_node.api import create_app
 from edge_node.camera import CapturedImage
 from edge_node.config import Settings
-from edge_node.grading import grade_sheet, jpeg
-from edge_node.layout import Template
+from edge_node.grading import AlignmentError, Calibration, grade_sheet, jpeg
+from edge_node.layout import Template, load_template
 from edge_node.local_store import LocalStore, StorageError
 from edge_node.paper_models import PaperCreate, paper_template
 from edge_node.paper_render import render_paper
@@ -490,6 +491,61 @@ class PaperTests(unittest.TestCase):
                 self.assertEqual(graded.identity["student_ref"], self.other["id"])
                 self.assertEqual(graded.identity["paper"]["page"], 1)
                 self.assertEqual(graded.report["objective_percentage"], 100)
+
+    def test_strong_perspective_recovers_markers_and_grades_the_personalized_page(self):
+        question = {
+            "prompt": "Correct choice?",
+            "choices": ["First", "Second", "Third", "Fourth"],
+            "answer": "B",
+        }
+        template, key = paper_template(
+            PaperCreate.model_validate(
+                {"title": "Geometry", "questions": [question] * 4}
+            )
+        )
+        exam_id = "a" * 32
+        student = {"id": "b" * 32, "name": "Geometry Test", "student_code": "G1"}
+        page = render_paper(
+            template, exam_id, student, "c" * 32, 1, {q: [a] for q, a in key.items()}
+        )
+        source = np.float32([[0, 0], [1653, 0], [1653, 2338], [0, 2338]])
+        calibration = Calibration(
+            version=1,
+            image_width=1920,
+            image_height=1080,
+            camera_matrix=[[1500, 0, 960], [0, 1500, 540], [0, 0, 1]],
+            distortion_coefficients=[0] * 5,
+        )
+        # The first frame loses a marker in the reduced decode. The second
+        # reads all IDs but its reduced corners miss the template tolerance.
+        for target in (
+            [[390, 790], [465, 450], [1570, 60], [1790, 1035]],
+            [[520, 790], [595, 410], [1570, 60], [1790, 1035]],
+        ):
+            with self.subTest(target=target):
+                matrix = cv2.getPerspectiveTransform(source, np.float32(target))
+                data = jpeg(
+                    cv2.warpPerspective(page, matrix, (1920, 1080), borderValue=255)
+                )
+                inspection = inspect_quality(data, self.settings)
+                self.assertTrue(inspection.report.accepted, inspection.report)
+                self.assertEqual(inspection.report.detected_marker_ids, [0, 1, 2, 3])
+                graded = grade_sheet(
+                    data,
+                    template,
+                    key,
+                    inspection,
+                    calibration,
+                    expected_exam_id=exam_id,
+                )
+                self.assertEqual(graded.identity["student_ref"], student["id"])
+                self.assertEqual(graded.report["objective_score"], 4)
+                self.assertFalse(graded.report["needs_review"])
+                wrong_layout = template.model_copy(
+                    update={"markers": load_template("demo-v1").markers}
+                )
+                with self.assertRaisesRegex(AlignmentError, "selected template"):
+                    grade_sheet(data, wrong_layout, key, inspection, calibration)
 
     def test_new_style_section_fits_above_saved_question_coordinates(self):
         first = self.template.questions[0]

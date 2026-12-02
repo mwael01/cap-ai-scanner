@@ -109,6 +109,14 @@ def page_lighting(gray: np.ndarray, quad: np.ndarray) -> tuple[float, float]:
     return mean, float(np.std(levels) / max(mean, 1.0))
 
 
+def detect_markers(gray: np.ndarray) -> tuple[tuple[np.ndarray, ...], list[int]]:
+    detector = cv2.aruco.ArucoDetector(
+        cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    )
+    corners, marker_ids, _ = detector.detectMarkers(gray)
+    return tuple(corners), [] if marker_ids is None else marker_ids.flatten().tolist()
+
+
 def marker_frame(
     jpeg: bytes, width: int, height: int
 ) -> tuple[np.ndarray, tuple[np.ndarray, ...], list[int]]:
@@ -120,25 +128,36 @@ def marker_frame(
     ):
         raise CameraError("Quality checks require a 640x480 to 12MP capture.")
     try:
-        reduction = 2 if width > 1296 or height > 972 else 1
+        pixels = np.frombuffer(jpeg, dtype=np.uint8)
+        limit_w, limit_h = ANALYSIS_SIZE
+        reduction = 2 if width > limit_w or height > limit_h else 1
         mode = (
             cv2.IMREAD_REDUCED_GRAYSCALE_2 if reduction == 2 else cv2.IMREAD_GRAYSCALE
         )
-        gray = cv2.imdecode(
-            np.frombuffer(jpeg, dtype=np.uint8), mode | cv2.IMREAD_IGNORE_ORIENTATION
-        )
+        gray = cv2.imdecode(pixels, mode | cv2.IMREAD_IGNORE_ORIENTATION)
         if gray is None:
             raise CameraError("JPEG pixels could not be decoded for quality checks.")
-        scale = min(1296 / gray.shape[1], 972 / gray.shape[0], 1.0)
+        scale = min(limit_w / gray.shape[1], limit_h / gray.shape[0], 1.0)
         if scale < 1:
             gray = cv2.resize(
                 gray, (round(gray.shape[1] * scale), round(gray.shape[0] * scale))
             )
-        detector = cv2.aruco.ArucoDetector(
-            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        )
-        corners, marker_ids, _ = detector.detectMarkers(gray)
-        ids = [] if marker_ids is None else marker_ids.flatten().tolist()
+        corners, ids = detect_markers(gray)
+        page_ids = set(ids).intersection(EXPECTED_IDS)
+        if reduction == 2 and 2 <= len(page_ids) < 4 and len(ids) == len(set(ids)):
+            # Perspective can make the far markers disappear at reduced
+            # resolution. Use one native pass, keeping quality metrics on
+            # their original analysis grid and all IDs from a single pass.
+            native = cv2.imdecode(
+                pixels, cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION
+            )
+            if native is None:
+                raise CameraError("JPEG pixels could not be decoded at native size.")
+            finer, finer_ids = detect_markers(native)
+            if page_ids < set(finer_ids).intersection(EXPECTED_IDS):
+                ratio = np.array([gray.shape[1] / width, gray.shape[0] / height])
+                corners = tuple((item * ratio).astype(np.float32) for item in finer)
+                ids = finer_ids
     except cv2.error as exc:
         raise CameraError("OpenCV could not inspect the captured JPEG.") from exc
     return gray, corners, ids
