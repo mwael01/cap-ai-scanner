@@ -516,6 +516,7 @@ def create_app(
                     )
                     report = {
                         **report,
+                        "page_grading_ms": graded.report["grading_ms"],
                         "total_ms": round((perf_counter() - started) * 1000, 2),
                         "persistence_ms": persistence_ms,
                         "indicators": app.state.indicators.snapshot(),

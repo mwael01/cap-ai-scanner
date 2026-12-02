@@ -24,6 +24,7 @@ from edge_node.camera import (
 )
 from edge_node.capture_queue import CaptureQueue, QueueFull
 from edge_node.config import Settings
+from edge_node.grading_timing import measured_grading_ms
 from edge_node.layout import GradeRequest, Schema, Template
 from edge_node.local_store import StorageError
 from edge_node.paper_gate import PaperGate
@@ -166,6 +167,11 @@ class Scanner:
             job["exam_id"] = job["metadata"].get("exam_id")
             job["annotated_url"] = result.get("images", {}).get("annotated")
             paper = result.get("paper_status")
+            job["grading_ms"] = result.get("page_grading_ms")
+            if job["grading_ms"] is None and not (paper and paper.get("duplicate")):
+                job["grading_ms"] = measured_grading_ms(
+                    result, page=paper["page"] if paper else None
+                )
             if paper:
                 job["annotated_url"] = result.get("images", {}).get(
                     f"page{paper['page']}_annotated", job["annotated_url"]

@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from edge_node.cloud_store import CloudStore
+from edge_node.grading_timing import measured_grading_ms
 from edge_node.layout import (
     CreateExamRequest,
     GradeRequest,
@@ -411,7 +412,7 @@ demo_sample,
             "student_ref,assignment_ref,identity_status,grading_status,revision,"
             "(SELECT name FROM local_students WHERE id=student_ref) AS student_name,"
             "(SELECT student_code FROM local_students WHERE id=student_ref) "
-            "AS student_code "
+            "AS student_code,report_json "
             "FROM local_submissions WHERE 1=1"
         )
         args: list = []
@@ -430,8 +431,15 @@ demo_sample,
         args.append(limit + 1)
         with self.connection() as db:
             rows = db.execute(sql, args).fetchall()
+        items = []
+        for row in rows[:limit]:
+            item = dict(row)
+            item["grading_ms"] = measured_grading_ms(
+                json.loads(item.pop("report_json"))
+            )
+            items.append(item)
         return {
-            "items": [dict(row) for row in rows[:limit]],
+            "items": items,
             "next_before": rows[limit - 1]["sequence"] if len(rows) > limit else None,
         }
 

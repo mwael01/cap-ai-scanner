@@ -54,13 +54,19 @@ function fillRows(id, rows, empty) {
   tbody.replaceChildren();
   if (!rows.length) {
     const cell = tbody.insertRow().insertCell();
-    cell.colSpan = 4;
+    cell.colSpan = tbody.closest("table").tHead.rows[0].cells.length;
     cell.textContent = empty;
   }
   for (const values of rows) {
     const row = tbody.insertRow();
     for (const value of values) row.insertCell().append(value);
   }
+}
+
+function gradingTime(ms) {
+  if (!Number.isFinite(ms)) return "—";
+  if (ms > 0 && ms < 1) return "<0.001 s";
+  return `${(ms / 1000).toFixed(3)} s`;
 }
 
 function evidence(job) {
@@ -83,6 +89,7 @@ function showCaptures() {
     new Date(job.created_at).toLocaleTimeString(),
     [job.grading_note || job.state, job.detail].filter(Boolean).join(" · "),
     job.score_max ? `${job.score}/${job.score_max}` : "—",
+    gradingTime(job.grading_ms),
     evidence(job),
   ]), exam.value ? "Waiting for the first page." : "Select an exam to see scans.");
 }
@@ -107,12 +114,14 @@ async function showScores() {
       "—",
       `Waiting for pages ${missing.join(", ")}`,
       "—",
+      "—",
     ];
   });
   const completed = scores.items.map((item) => [
     [item.student_code, item.student_name].filter(Boolean).join(" · ") || "Unassigned",
     `${item.objective_score}/${item.objective_max_score}`,
     gradingStates[item.grading_status] || item.grading_status,
+    gradingTime(item.grading_ms),
     item.sync_status === "synced" ? "Synced" : "Queued",
   ]);
   fillRows("student-scores", [...pending, ...completed],

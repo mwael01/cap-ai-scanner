@@ -423,5 +423,25 @@ class QueueTests(unittest.TestCase):
             report = app.state.store.get_submission(attempt)
             self.assertEqual(len(report["grading"]["answers"]), 6)
             self.assertEqual(report["paper_status"]["received_pages"], [1, 2])
+            grading_by_page = {
+                page["paper"]["page"]: page["grading_ms"]
+                for page in report["grading"]["page_reports"]
+            }
+            self.assertEqual(
+                saved["grading_ms"], round(sum(grading_by_page.values()), 2)
+            )
+            wait_for(
+                lambda: all(
+                    job["state"] == "graded"
+                    for job in scanner.status()["queue"]["jobs"]
+                    if job["exam_id"] == exam["id"]
+                )
+            )
+            jobs = client.get("/scanner/status").json()["queue"]["jobs"]
+            exam_jobs = [job for job in jobs if job["exam_id"] == exam["id"]]
+            self.assertEqual(
+                [job["grading_ms"] for job in exam_jobs],
+                [grading_by_page[1], grading_by_page[2]],
+            )
             time.sleep(1.3)
             self.assertEqual(len(scanner.queue.summary()["jobs"]), 3)
