@@ -116,6 +116,7 @@ class DatasetTests(unittest.TestCase):
         for name in (
             "03_trocr_handwriting_finetune.ipynb",
             "04_essay_scoring_deberta.ipynb",
+            "05_reviewed_paper_cohort.ipynb",
         ):
             notebook = json.loads((ROOT / name).read_text())
             for cell in notebook["cells"]:

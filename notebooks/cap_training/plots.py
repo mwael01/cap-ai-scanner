@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 
-def learning_curves(output: Path) -> None:
+def learning_curves(output: Path, *, real: bool = False) -> None:
     # Colab exports its notebook-only inline backend to child processes. The
     # isolated uv environment cannot load that module, so override it BEFORE
     # Matplotlib reads MPLBACKEND during import.
@@ -34,19 +34,28 @@ def learning_curves(output: Path) -> None:
         axes[1].set(
             xlabel="Optimizer step", ylabel="CER", title="Synthetic validation OCR"
         )
-    else:
+    elif (output / "essay_eval_metrics.json").exists() or not real:
         predictions = json.loads((output / "test-predictions.json").read_text())
+        maximum = max((p.get("max_points", 3) for p in predictions), default=3)
         axes[1].scatter(
-            [p["gold"] * 3 for p in predictions],
-            [p["predicted"] * 3 for p in predictions],
+            [p["gold"] * p.get("max_points", 3) for p in predictions],
+            [p["predicted"] * p.get("max_points", 3) for p in predictions],
             alpha=0.12,
         )
-        axes[1].plot([0, 3], [0, 3], color="black", linestyle="--")
+        axes[1].plot([0, maximum], [0, maximum], color="black", linestyle="--")
         axes[1].set(
-            xlabel="Constructed rubric points",
+            xlabel="Teacher rubric points" if real else "Constructed rubric points",
             ylabel="Predicted semantic points",
-            title="Synthetic test diagnostics",
+            title="Held-out students" if real else "Synthetic test diagnostics",
         )
-    fig.suptitle("Synthetic bootstrap data - not real-world accuracy evidence")
+    else:
+        axes[1].set_axis_off()
+    if (output / "pilot-training-metrics.json").is_file():
+        title = "BIO scan pilot training"
+    elif real:
+        title = "Reviewed scans from one assessment"
+    else:
+        title = "Synthetic bootstrap training"
+    fig.suptitle(title)
     fig.savefig(output / "learning-curves.png", dpi=160)
     plt.close(fig)

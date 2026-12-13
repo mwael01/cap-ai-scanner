@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ class HandwritingOCR:
         self._processor = None
         self._encoder = None
         self._decoder = None
+        self._decoder_tokens: tuple[int, tuple[int, ...]] | None = None
         self._backend = "mock" if mock_mode else "uninitialized"
 
     @property
@@ -70,6 +72,18 @@ class HandwritingOCR:
             from transformers import TrOCRProcessor
 
             self._processor = TrOCRProcessor.from_pretrained(str(self.model_dir))
+            generation_path = self.model_dir / "generation_config.json"
+            if generation_path.is_file():
+                generation = json.loads(generation_path.read_text(encoding="utf-8"))
+                start = generation.get("decoder_start_token_id")
+                eos = generation.get("eos_token_id")
+                eos_ids = eos if isinstance(eos, list) else [eos]
+                if (
+                    type(start) is int
+                    and eos_ids
+                    and all(type(i) is int for i in eos_ids)
+                ):
+                    self._decoder_tokens = start, tuple(eos_ids)
             self._encoder = ort.InferenceSession(
                 str(enc_path), providers=["CPUExecutionProvider"]
             )
@@ -100,8 +114,10 @@ class HandwritingOCR:
         encoder_hidden = self._encoder.run(None, {enc_input_name: pixel_values})[0]
 
         tok = self._processor.tokenizer
-        start_id = tok.cls_token_id if tok.cls_token_id is not None else 0
-        eos_id = tok.sep_token_id if tok.sep_token_id is not None else 2
+        start_id, eos_ids = self._decoder_tokens or (
+            tok.cls_token_id if tok.cls_token_id is not None else 0,
+            (tok.sep_token_id if tok.sep_token_id is not None else 2,),
+        )
 
         generated: list[int] = [int(start_id)]
         probs: list[float] = []
@@ -123,7 +139,7 @@ class HandwritingOCR:
             next_id = int(np.argmax(softmax))
             probs.append(float(softmax[next_id]))
             generated.append(next_id)
-            if next_id == eos_id:
+            if next_id in eos_ids:
                 break
 
         text = tok.decode(generated, skip_special_tokens=True).strip()

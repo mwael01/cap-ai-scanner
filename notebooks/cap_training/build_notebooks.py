@@ -152,6 +152,110 @@ files.download(archive)
         }
         (ROOT / filename).write_text(json.dumps(notebook, indent=1) + "\n")
         print("Updated", filename)
+    build_real_papers()
+
+
+def build_real_papers() -> None:
+    filename = "05_reviewed_paper_cohort.ipynb"
+    setup = """from datetime import datetime, timezone
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import zipfile
+
+destination = Path("/content/cap-reviewed-papers")
+destination.mkdir(exist_ok=True)
+code_options = [Path("/content") / name for name in
+                ("bio-training-code.zip", "cap-training-code.zip")]
+data_options = [Path("/content") / name for name in
+                ("reviewed-paper-cohort.zip", "bio-pilot-data-private.zip")]
+if (not any(path.is_file() for path in code_options)
+        or not any(path.is_file() for path in data_options)):
+    if os.environ.get("CAP_COLAB_CLI") == "1":
+        raise FileNotFoundError("Upload both ZIPs to /content with the Colab CLI.")
+    from google.colab import files
+    files.upload()
+code_zip = next(path for path in code_options if path.is_file())
+data_zip = next(path for path in data_options if path.is_file())
+for archive_path, child in ((code_zip, "training"), (data_zip, "data")):
+    target = destination / child
+    target.mkdir(exist_ok=True)
+    with zipfile.ZipFile(archive_path) as archive:
+        for item in archive.infolist():
+            if not (target / item.filename).resolve().is_relative_to(target.resolve()):
+                raise ValueError(f"Unsafe archive path in {archive_path.name}")
+        archive.extractall(target)
+ROOT = destination / "training"
+DATA = destination / "data"
+UV = shutil.which("uv")
+if UV is None:
+    installer = "/tmp/cap-install-uv.sh"
+    subprocess.run(["curl", "-fsSL", "https://astral.sh/uv/install.sh", "-o", installer], check=True)
+    subprocess.run(["sh", installer], check=True)
+    UV = str(Path.home() / ".local/bin/uv")
+"""
+    cells = [
+        markdown(
+            "# OCR and rubric grading on reviewed scanner papers\n\n"
+            "Use a Google Colab T4 and upload the project code ZIP and the reviewed "
+            "cohort ZIP. The cohort has 20 training students and 10 held-out "
+            "students. Both models run for three fixed epochs using all 20 "
+            "training students. The final checkpoint is evaluated on the held-out "
+            "students. Both groups answered the same questions.\n\n"
+            "For the BIO pilot, upload `bio-pilot-data-private.zip`. Its training "
+            "labels include draft rubric scores, and the notebook reports training "
+            "loss and export parity without held-out accuracy.\n"
+        ),
+        code(setup),
+        code(INSTALL),
+        markdown(
+            "## Check the cohort\n\n"
+            "Verify labels and line image checksums, student grouping, and complete "
+            "written-answer score coverage before starting either model.\n"
+        ),
+        code('run_training_python("-m", "cap_training.real_papers", "audit", DATA)\n'),
+        markdown(
+            "## Train and evaluate\n\n"
+            "TrOCR reports character error rate, word error rate and exact line "
+            "accuracy on reviewed line crops. MiniLM reports point MAE and "
+            "agreement within half a point on human transcriptions. These scores "
+            "measure two components under these input conditions.\n"
+        ),
+        code('''RUN = destination / ("run-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
+for task, report in (("ocr", "trocr_eval_metrics.json"), ("grader", "essay_eval_metrics.json")):
+    run_training_python("-m", f"cap_training.train_{task}", "--dataset", DATA,
+                        "--output", RUN / task, "--epochs", "3", "--seed", "2027")
+    metrics_path = RUN / task / report
+    if not metrics_path.exists():
+        metrics_path = RUN / task / "pilot-training-metrics.json"
+    print(metrics_path.read_text())
+    print((RUN / task / "onnx-parity.json").read_text())
+archive = shutil.make_archive(str(RUN), "zip", root_dir=RUN)
+print(archive)
+if os.environ.get("CAP_COLAB_CLI") != "1":
+    from google.colab import files
+    files.download(archive)
+'''),
+    ]
+    for index, cell in enumerate(cells):
+        cell["id"] = f"papers-{index:02d}"
+    notebook = {
+        "cells": cells,
+        "metadata": {
+            "accelerator": "GPU",
+            "colab": {"name": filename, "provenance": []},
+            "kernelspec": {
+                "display_name": "Python 3", "language": "python", "name": "python3",
+            },
+            "language_info": {"name": "python"},
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    (ROOT / filename).write_text(json.dumps(notebook, indent=1) + "\n")
+    print("Updated", filename)
 
 
 if __name__ == "__main__":

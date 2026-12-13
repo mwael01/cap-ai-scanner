@@ -1,8 +1,27 @@
 # Datasets and Colab training
 
-**Local execution is limited to dataset generation, audits and packaging. Do not
-install the training extra or launch model training/export on this machine. The
-user will run both models in a Colab GPU runtime.**
+Local execution is limited to dataset preparation, audits and packaging.
+Run model training and export in a Colab GPU runtime.
+
+## Reviewed scanner papers
+
+Use [the reviewed-paper Colab notebook](05_reviewed_paper_cohort.ipynb) for the
+physical assessment. [The collection and review instructions](../datasets/README.md#4-reviewed-scanner-papers)
+describe how to assemble the input ZIP. Both models train for three fixed epochs
+on the same 20 students. Their final checkpoints are evaluated on the other 10
+students. The split uses whole papers, and ONNX parity uses training examples.
+
+OCR results measure recognition on reviewed, segmented lines. The grading
+results compare MiniLM's semantic scores from corrected human transcriptions
+with teacher points on the same three assessment prompts. A full-system
+evaluation would also need to measure line segmentation, OCR errors propagated
+into grading, the backend's hybrid rubric rules, and scanner/service latency.
+
+The same notebook also accepts `bio-pilot-data-private.zip`. This pilot uses
+readable answers from students whose school ID contains `bio`. Its visual
+transcriptions and draft rubric scores support three fixed training epochs.
+The notebook reports training loss and ONNX parity on training examples.
+The run requires a fresh student cohort for future independent evaluation.
 
 The current dataset is a **synthetic bootstrap**, not teacher-reviewed grading
 truth and not real handwriting. It cannot establish the project's >=85% grading
@@ -84,15 +103,12 @@ pipeline. This is short-answer bootstrapping, not validated long-essay scoring.
 
 The TrOCR notebook trains `microsoft/trocr-small-handwritten`, reports CER, WER
 and exact line accuracy, and holds out both text/question families and font styles.
-It refuses label truncation. Its CLS start token, SEP stop token, single-beam
-generation and uncached ONNX export match the current backend decoding contract.
+It refuses label truncation. Its single-beam generation and uncached ONNX export
+use the source checkpoint's start and stop tokens, which the backend reads from
+the exported generation configuration.
 This is an explicit fine-tuning setup; no already-trained weights are included.
 
-ONNX export must pass embedding/decoding parity against PyTorch. A failed export
-must be inspected rather than deployed. Neither GPU training nor model export has
-been executed by the coding agent: this host has no available CUDA GPU, and the
-user will run Colab. Script syntax, dataset construction/audits and lightweight
-tests have been executed; GPU/API/export behavior still needs that Colab run.
+Check the embedding and decoding parity reports before deploying any ONNX export.
 
 ## Reproduce locally
 

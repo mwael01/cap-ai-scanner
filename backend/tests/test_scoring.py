@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import cv2
 import httpx
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -16,6 +20,34 @@ from app.db.supabase import SupabaseBackendClient
 from app.main import create_app
 from app.ml.grader import RubricSpec, SemanticRubricGrader
 from app.ml.line_segmenter import segment_lines
+from app.ml.ocr import HandwritingOCR
+
+
+@pytest.mark.parametrize("eos", [2, [2]])
+def test_ocr_loads_exported_decoder_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eos: int | list[int]
+) -> None:
+    for name in ("encoder_model.onnx", "decoder_model.onnx"):
+        (tmp_path / name).touch()
+    (tmp_path / "generation_config.json").write_text(
+        json.dumps({"decoder_start_token_id": 2, "eos_token_id": eos})
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "onnxruntime",
+        SimpleNamespace(InferenceSession=lambda *a, **k: object()),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(
+            TrOCRProcessor=SimpleNamespace(from_pretrained=lambda _: object())
+        ),
+    )
+    ocr = HandwritingOCR(model_id="test", model_dir=tmp_path)
+    ocr.load()
+    assert ocr.backend_name == "trocr-onnx"
+    assert ocr._decoder_tokens == (2, (2,))
 
 
 def _make_crop_bytes(num_lines: int) -> bytes:

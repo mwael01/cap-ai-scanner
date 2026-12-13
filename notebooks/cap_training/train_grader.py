@@ -11,6 +11,8 @@ from cap_training.audit import audit
 from cap_training.generate import read_jsonl, write_json
 from cap_training.metrics import score_metrics
 from cap_training.plots import learning_curves
+from cap_training.real_papers import PILOT_SCHEMA, SCHEMA
+from cap_training.real_papers import audit as audit_papers
 
 
 def validate_export_pooling(config: dict) -> None:
@@ -34,7 +36,14 @@ def validate_export_pooling(config: dict) -> None:
         raise RuntimeError("Backend only supports this export's mean-token pooling")
 
 
-def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -> None:
+def train(
+    dataset: Path,
+    output: Path,
+    epochs: int,
+    seed: int,
+    max_steps: int,
+    initial: Path | None = None,
+) -> None:
     # Training-only imports remain outside edge/ and the dataset generation env.
     import numpy as np
     import torch
@@ -54,17 +63,28 @@ def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -
         raise ValueError(
             "Use a new run output directory; retain previous model evidence"
         )
-    validation = audit(dataset)
+    schema = json.loads((dataset / "manifest.json").read_text()).get("schema")
+    pilot = schema == PILOT_SCHEMA
+    real = schema in {SCHEMA, PILOT_SCHEMA}
+    if initial and not pilot:
+        raise ValueError("Continuation requires the BIO pilot data")
+    if real and max_steps > 0:
+        raise ValueError("Use full fixed epochs for the reviewed cohort")
+    validation = audit_papers(dataset) if real else audit(dataset)
     output.mkdir(parents=True)
     write_json(output / "dataset-audit.json", validation)
     set_seed(seed)
+    training_splits = ("train",) if real else ("train", "validation")
     rows = {
-        name: read_jsonl(dataset / f"grading/{name}.jsonl")
-        for name in ("train", "validation", "test")
+        name: read_jsonl(dataset / f"grading/{name}.jsonl") for name in training_splits
     }
     model_id = "sentence-transformers/all-MiniLM-L6-v2"
     revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
-    model = SentenceTransformer(model_id, revision=revision, device="cuda")
+    model = SentenceTransformer(
+        str(initial) if initial else model_id,
+        revision=None if initial else revision,
+        device="cuda",
+    )
     model.max_seq_length = 256  # Matches backend/app/ml/grader.py.
 
     def predict(items: list[dict]) -> list[float]:
@@ -80,10 +100,20 @@ def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -
             normalize_embeddings=True,
             show_progress_bar=False,
         )
-        return np.clip(np.sum(student * reference, axis=1), 0, 1).tolist()
+        scores = np.clip(np.sum(student * reference, axis=1), 0, 1).tolist()
+        if real:
+            scores = [
+                score if row["student_answer"] else 0.0
+                for score, row in zip(scores, items, strict=True)
+            ]
+        return scores
 
-    baseline = score_metrics(
-        [r["score"] for r in rows["validation"]], predict(rows["validation"])
+    baseline = (
+        None
+        if real
+        else score_metrics(
+            [r["score"] for r in rows["validation"]], predict(rows["validation"])
+        )
     )
     datasets = {
         split: Dataset.from_dict(
@@ -100,75 +130,141 @@ def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -
         num_train_epochs=epochs,
         per_device_train_batch_size=16,
         per_device_eval_batch_size=32,
-        gradient_accumulation_steps=2,
-        learning_rate=2e-5,
+        gradient_accumulation_steps=1 if initial else 2,
+        learning_rate=1e-5 if initial else 2e-5,
         warmup_ratio=0.1,
         fp16=True,
-        eval_strategy="epoch",
-        save_strategy="epoch",
+        eval_strategy="no" if real else "epoch",
+        save_strategy="no" if initial else "epoch",
         save_total_limit=2,
-        load_best_model_at_end=True,
+        load_best_model_at_end=not real,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
         report_to="none",
         seed=seed,
         data_seed=seed,
-        logging_steps=10,
+        logging_steps=1 if real else 10,
         max_steps=max_steps,
     )
     trainer = SentenceTransformerTrainer(
         model=model,
         args=arguments,
         train_dataset=datasets["train"],
-        eval_dataset=datasets["validation"],
+        eval_dataset=datasets.get("validation"),
         loss=losses.CosineSimilarityLoss(model),
-        callbacks=[EarlyStoppingCallback(early_stopping_patience=2)],
+        callbacks=[] if real else [EarlyStoppingCallback(early_stopping_patience=2)],
     )
     started = perf_counter()
     trainer.train()
     training_seconds = perf_counter() - started
-    # Test is read by the trainer only here, after checkpoint selection on validation.
-    predicted = predict(rows["test"])
-    gold = [r["score"] for r in rows["test"]]
-    metrics = score_metrics(gold, predicted)
-    gold_bins = np.rint(np.array(gold) * 12).astype(int)
-    pred_bins = np.rint(np.array(predicted) * 12).astype(int)
-    metrics.update(
-        {
+    if pilot:
+        metrics = {
+            "run_type": PILOT_SCHEMA,
             "model_id": model_id,
             "base_model_revision": revision,
             "training_seconds": training_seconds,
-            "validation_before_training": baseline,
-            "quadratic_weighted_kappa": float(
-                cohen_kappa_score(
-                    gold_bins, pred_bins, labels=list(range(13)), weights="quadratic"
-                )
-            ),
-            "confusion_matrix": confusion_matrix(
-                gold_bins, pred_bins, labels=list(range(13))
-            ).tolist(),
-            "confusion_matrix_labels": [i / 4 for i in range(13)],
-            "seed": seed,
-            "epochs_requested": epochs,
-            "run_type": "smoke" if max_steps > 0 else "synthetic_bootstrap",
-            "scoring_scope": (
-                "semantic encoder only; hybrid keywords/penalties not evaluated"
-            ),
-            "human_evaluation_required": True,
-            "design_requirement_proven": False,
+            "train_records": len(rows["train"]),
+            "train_students_with_records": len({row["paper"] for row in rows["train"]}),
+            "label_provenance": "visual transcriptions and draft rubric scores",
+            "teacher_approved": False,
+            "held_out_evaluation": "deferred",
+            "initial_checkpoint": str(initial) if initial else None,
+            "optimizer_steps": trainer.state.global_step,
+            "final_train_loss": trainer.state.log_history[-1]["train_loss"],
         }
-    )
-    write_json(output / "essay_eval_metrics.json", metrics)
+        write_json(output / "pilot-training-metrics.json", metrics)
+    else:
+        # Read test answers after training and checkpoint selection.
+        test = read_jsonl(dataset / "grading/test.jsonl")
+        predicted = predict(test)
+        gold = [r["score"] for r in test]
+        metrics = score_metrics(gold, predicted)
+        gold_bins = np.rint(np.array(gold) * 12).astype(int)
+        pred_bins = np.rint(np.array(predicted) * 12).astype(int)
+        metrics.update(
+            {
+                "model_id": model_id,
+                "base_model_revision": revision,
+                "training_seconds": training_seconds,
+                "validation_before_training": baseline,
+                "quadratic_weighted_kappa": float(
+                    cohen_kappa_score(
+                        gold_bins,
+                        pred_bins,
+                        labels=list(range(13)),
+                        weights="quadratic",
+                    )
+                ),
+                "confusion_matrix": confusion_matrix(
+                    gold_bins, pred_bins, labels=list(range(13))
+                ).tolist(),
+                "confusion_matrix_labels": [i / 4 for i in range(13)],
+                "seed": seed,
+                "epochs_requested": epochs,
+                "run_type": SCHEMA
+                if real
+                else ("smoke" if max_steps > 0 else "synthetic_bootstrap"),
+                "scoring_scope": (
+                    "semantic encoder only; hybrid keywords/penalties not evaluated"
+                ),
+                "human_evaluation_required": True,
+                "design_requirement_proven": False,
+            }
+        )
+        if real:
+            maxima = [row["max_points"] for row in test]
+            errors = [
+                abs(a - b) * maximum
+                for a, b, maximum in zip(gold, predicted, maxima, strict=True)
+            ]
+            kappa = metrics["quadratic_weighted_kappa"]
+            metrics.update(
+                {
+                    "evaluation_scope": "held_out_students_on_shared_prompts",
+                    "human_evaluation_required": False,
+                    "test_student_count": len({r["paper"] for r in test}),
+                    "mae_points": sum(errors) / len(errors),
+                    "within_half_point_accuracy": sum(e <= 0.5 + 1e-9 for e in errors)
+                    / len(errors),
+                    "quadratic_weighted_kappa": kappa if np.isfinite(kappa) else None,
+                    "confusion_matrix_labels": [i / 12 for i in range(13)],
+                    "confusion_matrix_scale": "normalized",
+                }
+            )
+            del metrics["max_points"], metrics["exact_quarter_point_accuracy"]
+        write_json(output / "essay_eval_metrics.json", metrics)
+        write_json(
+            output / "test-predictions.json",
+            [
+                {
+                    "id": r["id"],
+                    "gold": r["score"],
+                    "predicted": p,
+                    "max_points": r.get("max_points", 3),
+                }
+                for r, p in zip(test, predicted, strict=True)
+            ],
+        )
     write_json(output / "training-log.json", trainer.state.log_history)
-    write_json(
-        output / "test-predictions.json",
-        [
-            {"id": r["id"], "gold": r["score"], "predicted": p}
-            for r, p in zip(rows["test"], predicted, strict=True)
-        ],
-    )
     model.save_pretrained(str(output / "sbert"))
-    learning_curves(output)
+    learning_curves(output, real=real)
+    texts = [r["student_answer"] for r in rows["train" if real else "validation"][:8]]
+    export_encoder(model, output, dataset, model_id, texts, not real, not real or pilot)
+    print(json.dumps(metrics, indent=2))
+
+
+def export_encoder(
+    model,
+    output: Path,
+    dataset: Path,
+    model_id: str,
+    texts: list[str],
+    synthetic: bool,
+    needs_review: bool,
+) -> None:
+    import numpy as np
+    import torch
+
     # Export the trained transformer, not the untrained source checkpoint. Runtime
     # performs attention-mask mean pooling + normalization, just like this model.
     modules = list(model._modules.values())
@@ -208,7 +304,6 @@ def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -
     session = ort.InferenceSession(
         str(onnx_dir / "model.onnx"), providers=["CPUExecutionProvider"]
     )
-    texts = [r["student_answer"] for r in rows["validation"][:8]]
     tokens = model.tokenizer(
         texts, padding=True, truncation=True, max_length=256, return_tensors="np"
     )
@@ -237,11 +332,10 @@ def train(dataset: Path, output: Path, epochs: int, seed: int, max_steps: int) -
             .sha256((dataset / "manifest.json").read_bytes())
             .hexdigest(),
             "model_id": model_id,
-            "synthetic_only": True,
-            "human_evaluation_required": True,
+            "synthetic_only": synthetic,
+            "human_evaluation_required": needs_review,
         },
     )
-    print(json.dumps(metrics, indent=2))
 
 
 def main() -> None:
@@ -251,8 +345,11 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--seed", type=int, default=2027)
     parser.add_argument("--max-steps", type=int, default=-1)
+    parser.add_argument("--initial", type=Path)
     args = parser.parse_args()
-    train(args.dataset, args.output, args.epochs, args.seed, args.max_steps)
+    train(
+        args.dataset, args.output, args.epochs, args.seed, args.max_steps, args.initial
+    )
 
 
 if __name__ == "__main__":
