@@ -264,7 +264,14 @@ class PaperTests(unittest.TestCase):
         self.assertIn(b"/Count 4", response.content)
         self.assertIn(b"/MediaBox [0 0 595.275591 841.889764]", response.content)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        for path in ("/exam-papers", "/assets/exam-papers.js", "/papers/local"):
+
+    def test_paper_workspace_assets(self):
+        for path in (
+            "/exam-papers",
+            "/assets/exam-papers.js",
+            "/assets/paper-editor.js",
+            "/papers/local",
+        ):
             self.assertEqual(self.client.get(path).status_code, 200)
 
     def test_invalid_definitions_and_uploads_do_not_create_records(self):
@@ -447,6 +454,164 @@ class PaperTests(unittest.TestCase):
             state["grading_revisions"][-1]["max_points"], revision["max_points"]
         )
         self.assertEqual(self.store.get_submission(attempt)["grading"], last["grading"])
+
+    def test_written_first_scores_once_and_waits_for_packet(self) -> None:
+        from unittest.mock import Mock
+
+        from pydantic import SecretStr
+
+        exam = self.client.post(
+            "/papers/local",
+            json=json.loads(
+                (DEFINITION.parent / "stem-capstone-exam.json").read_text()
+            ),
+        ).json()
+        template = Template.model_validate(exam["template"])
+        worker = self.app.state.written
+        worker.settings.heavy_api_key = SecretStr("test")
+        worker.client = Mock()
+        refs = {c.id: {"model_answer": "Example"} for c in template.crops}
+        self.client.post(
+            f"/exams/local/{exam['id']}/written", json=refs
+        ).raise_for_status()
+        marks = {q: [a] for q, a in exam["answer_key"].items()}
+
+        def scan(page: int) -> dict:
+            pixels = render_paper(
+                template, exam["id"], self.other, self.attempt, page, marks
+            )
+            return self.upload(
+                jpeg(camera_frame(pixels, skewed=False)), exam=exam["id"]
+            ).json()
+
+        with (
+            patch("edge_node.written_worker.score_batch") as score,
+            patch.object(worker, "prepare"),
+        ):
+            score.return_value = {
+                "questions": [
+                    dict(
+                        question_id=c.id,
+                        max_points=c.points,
+                        awarded_points=1,
+                        ocr_text="Answer",
+                        ocr_confidence=0.93,
+                    )
+                    for c in template.crops
+                ]
+            }
+            self.assertFalse(scan(3)["paper_status"]["complete"])
+            worker.score_page(*worker.early.popleft())
+            self.assertTrue(scan(3)["paper_status"]["duplicate"])
+            self.assertFalse(worker.early)
+            self.assertIsNone(self.store.get_submission(self.attempt))
+            scan(1)
+            self.assertTrue(scan(2)["paper_status"]["complete"])
+            self.assertTrue(worker.process_one())
+            score.assert_called_once()
+            self.assertEqual(score.call_args.kwargs["page"], 3)
+            self.assertFalse(worker.scored)
+            self.assertTrue(score.call_args.kwargs["fast_draft"])
+            self.assertTrue(worker.process_one(refine=True))
+            self.assertFalse(score.call_args.kwargs["fast_draft"])
+            self.assertFalse(worker.process_one(refine=True))
+        state = self.store.submission_state(self.attempt)
+        self.assertEqual(state["grading_status"], "final")
+        self.assertEqual(state["grading_revisions"][-1]["earned_points"], 11)
+        self.assertEqual(len(state["grading_revisions"]), 3)
+        self.assertIsNotNone(state["grading_revisions"][-1]["finalized_at"])
+        listed = self.store.list_submissions(10, None, exam["id"])["items"][0]
+        self.assertEqual(listed["earned_points"], 11)
+        self.assertEqual(
+            listed["max_points"], state["grading_revisions"][-1]["max_points"]
+        )
+        self.assertFalse(listed["needs_review"])
+
+    def test_automatic_grade_retries_and_preserves_teacher_corrections(self) -> None:
+        from pydantic import SecretStr
+
+        from edge_node.written_worker import WrittenWorker
+
+        exam = self.client.post(
+            "/papers/local",
+            json=json.loads(
+                (DEFINITION.parent / "stem-capstone-exam.json").read_text()
+            ),
+        ).json()
+        template = Template.model_validate(exam["template"])
+        refs = {c.id: {"model_answer": "Test answer"} for c in template.crops}
+        worker = self.app.state.written
+        worker.settings.heavy_api_key = SecretStr("test")
+        path = f"/exams/local/{exam['id']}/written"
+        self.assertEqual(
+            self.client.post(
+                path, json={"other": next(iter(refs.values()))}
+            ).status_code,
+            422,
+        )
+        self.assertEqual(self.client.post(path, json=refs).status_code, 200)
+        marks = {q: [a] for q, a in exam["answer_key"].items()}
+        for page in (1, 2, 3):
+            self.assertFalse(worker.process_one())
+            pixels = render_paper(
+                template, exam["id"], self.other, self.attempt, page, marks
+            )
+            frame = jpeg(camera_frame(pixels, skewed=False))
+            self.assertEqual(self.upload(frame, exam=exam["id"]).status_code, 200)
+        with patch("edge_node.written_worker.score_batch", side_effect=TimeoutError):
+            self.assertTrue(worker.process_one())
+        self.assertEqual(self.client.get(path).json()["retrying"], 1)
+        worker = WrittenWorker(self.store, self.settings, self.app.state.sync_worker)
+        base = f"/submissions/local/{self.attempt}"
+        self.assertEqual(self.client.post(base + "/queue-written").status_code, 200)
+        with patch("edge_node.written_worker.score_batch") as scoring:
+            scoring.return_value = {
+                "questions": [
+                    dict(
+                        question_id=c.id,
+                        max_points=c.points,
+                        awarded_points=1.25,
+                        ocr_text="Sample",
+                        ocr_confidence=0.89,
+                        feedback="Review",
+                    )
+                    for c in template.crops
+                ]
+            }
+            self.assertTrue(worker.process_one())
+        state = self.store.submission_state(self.attempt)
+        self.assertEqual(state["grading_status"], "final")
+        draft = state["grading_revisions"][-1]
+        self.assertEqual(draft["earned_points"], 11.75)
+        self.assertIsNotNone(draft["finalized_at"])
+        self.assertEqual(self.store.progress(self.other["id"])["counts"]["pending"], 0)
+        self.assertTrue(
+            self.upload(frame, exam=exam["id"]).json()["paper_status"]["duplicate"]
+        )
+        self.assertFalse(worker.process_one())
+        result = self.client.post(
+            base + "/reviews",
+            json={
+                "expected_revision": state["revision"],
+                "reason": "Reviewed written scores",
+                "scores": {
+                    a["question_id"]: a["awarded_points"] for a in draft["answers"]
+                },
+            },
+        )
+        self.assertEqual(result.status_code, 200, result.text)
+        final = self.store.submission_state(self.attempt)
+        self.assertEqual(final["grading_status"], "final")
+        self.assertFalse(worker.process_one(refine=True))
+        self.assertEqual(len(final["grading_revisions"]), 3)
+        self.assertEqual(
+            self.client.post(
+                base + "/queue-written",
+                params={"expected_revision": final["revision"]},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.client.post(base + "/queue-written").status_code, 409)
 
     def test_personalized_page_does_not_grade_with_a_fixed_template_key(self):
         frame = self.frame(1, student=self.other)

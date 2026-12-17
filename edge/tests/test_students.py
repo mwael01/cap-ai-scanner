@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -429,7 +430,11 @@ class StudentTests(unittest.TestCase):
         report = self.save(exam)
         # Build a real v1 database, copying only v1 columns, including JPEGs.
         legacy = self.root / "legacy.db"
-        with sqlite3.connect(legacy) as target, self.store.connection() as source:
+        with (
+            closing(sqlite3.connect(legacy)) as target,
+            target,
+            self.store.connection() as source,
+        ):
             target.executescript(SCHEMA + "PRAGMA user_version=1;")
             for table in (
                 "local_exams",
@@ -452,7 +457,7 @@ class StudentTests(unittest.TestCase):
             migrated.image(report["capture_id"], "raw"), b"immutable-original"
         )
         backup = Path(migrated.status()["migration_backup"])
-        with sqlite3.connect(backup) as db:
+        with closing(sqlite3.connect(backup)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         failing = self.root / "failing.db"
@@ -463,7 +468,7 @@ class StudentTests(unittest.TestCase):
         ):
             with self.assertRaises(StorageError):
                 LocalStore(failing, min_free_mb=0).initialize()
-        with sqlite3.connect(failing) as db:
+        with closing(sqlite3.connect(failing)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
             self.assertIsNone(
                 db.execute(

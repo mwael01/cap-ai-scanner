@@ -28,6 +28,8 @@ import { formatPct } from '@/lib/utils';
 import type { DashboardDataset } from '@/types/domain';
 
 interface AnalyticsHubProps {
+  onOpenExams: () => void;
+  loading: boolean;
   dataset: DashboardDataset;
   lastSyncedAt: string;
   onSelectStudent: (studentId: string) => void;
@@ -35,6 +37,8 @@ interface AnalyticsHubProps {
 }
 
 export function AnalyticsHub({
+  onOpenExams,
+  loading,
   dataset,
   lastSyncedAt,
   onSelectStudent,
@@ -68,11 +72,23 @@ export function AnalyticsHub({
     );
   }, [analytics.cohort, search]);
 
+  if (!analytics.assessment) {
+    return (
+      <Card className="p-8 text-center">
+        <CardTitle>{loading ? 'Loading assessments…' : 'No assessments yet'}</CardTitle>
+        {!loading && <>
+          <p className="my-4 text-sm text-slate-600">Prepare an exam and assign students to start tracking results.</p>
+          <Button onClick={onOpenExams}>Open exams</Button>
+        </>}
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="w-72">
+          <div className="w-full sm:w-72">
             <Select
               aria-label="Select Assessment"
               value={activeAssessmentId}
@@ -110,16 +126,21 @@ export function AnalyticsHub({
             <Download className="h-4 w-4" /> Export CSV
           </Button>
           <Button variant="outline" size="sm" onClick={() => window.print()}>
-            <Printer className="h-4 w-4" /> Print Class Report
+            <Printer className="h-4 w-4" /> Print report
           </Button>
         </div>
       </div>
 
+      {analytics.countedCount === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+          Charts will appear when scores count toward this assessment.
+        </p>
+      ) : <>
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
         <Card>
           <CardHeader className="pb-1">
-            <CardDescription>Class Mean</CardDescription>
+            <CardDescription>Average</CardDescription>
             <CardTitle className="text-2xl">{formatPct(analytics.meanPct)}</CardTitle>
           </CardHeader>
         </Card>
@@ -145,7 +166,7 @@ export function AnalyticsHub({
         </Card>
         <Card>
           <CardHeader className="pb-1">
-            <CardDescription>Std Deviation</CardDescription>
+            <CardDescription>Standard deviation</CardDescription>
             <CardTitle className="text-2xl">
               {analytics.stdDevPct !== null ? analytics.stdDevPct.toFixed(1) : '—'}
             </CardTitle>
@@ -154,12 +175,12 @@ export function AnalyticsHub({
       </div>
 
       {/* Charts */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className={analytics.questionDifficulty.length ? "grid gap-6 lg:grid-cols-2" : "grid"}>
         <Card>
           <CardHeader>
             <CardTitle>Score Distribution</CardTitle>
             <CardDescription>
-              Latest final attempt per student, points-weighted (missing past-due counted as 0)
+              Latest final scores, weighted by points. Overdue missing work counts as zero.
             </CardDescription>
           </CardHeader>
           <CardContent className="h-64">
@@ -175,19 +196,14 @@ export function AnalyticsHub({
           </CardContent>
         </Card>
 
-        <Card>
+        {analytics.questionDifficulty.length > 0 && <Card>
           <CardHeader>
-            <CardTitle>Question Difficulty Index (P = R / N)</CardTitle>
+            <CardTitle>Correct answers by question</CardTitle>
             <CardDescription>
-              Green ≥75% mastered · Amber 40–74% ideal · Red &lt;40% needs review
+              Green ≥75% · Amber 40–74% · Red below 40%
             </CardDescription>
           </CardHeader>
           <CardContent className="h-64">
-            {analytics.questionDifficulty.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-400">
-                No per-question answer telemetry for counted submissions yet.
-              </div>
-            ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={analytics.questionDifficulty}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -209,10 +225,11 @@ export function AnalyticsHub({
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
-            )}
           </CardContent>
-        </Card>
+        </Card>}
       </div>
+
+      </>}
 
       {/* Rubric Concept Mastery */}
       {analytics.conceptMastery.length > 0 && (
@@ -220,7 +237,7 @@ export function AnalyticsHub({
           <CardHeader>
             <CardTitle>Rubric Concept Mastery</CardTitle>
             <CardDescription>
-              Measured from supplied rubric concept tags across graded essay/short-answer responses
+              Concepts demonstrated in graded written answers.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 md:grid-cols-2">
@@ -252,19 +269,19 @@ export function AnalyticsHub({
 
       {/* Cohort Roster Table */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
+        <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-indigo-600" /> Cohort Roster & Scores
+              <Users className="h-4 w-4 text-indigo-600" /> Student scores
             </CardTitle>
             <CardDescription>
-              Click a student name for cross-exam progress or click View Scan to inspect bounding boxes
+              Select a name for progress or open a scan to review answers.
             </CardDescription>
           </div>
-          <div className="relative w-64 no-print">
+          <div className="relative w-full sm:w-64 no-print">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <Input
-              placeholder="Search ID or name..."
+              aria-label="Search students" placeholder="Search by name or ID"
               className="pl-8"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -280,7 +297,7 @@ export function AnalyticsHub({
                 <TableHead>Score</TableHead>
                 <TableHead>Percentage</TableHead>
                 <TableHead>Grade</TableHead>
-                <TableHead>Latency</TableHead>
+                <TableHead>Grading time</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="no-print">Action</TableHead>
               </TableRow>
@@ -289,7 +306,7 @@ export function AnalyticsHub({
               {filteredCohort.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center text-slate-400 py-8">
-                    No assigned students match this filter.
+                    {search ? 'No matching students.' : 'No students assigned to this assessment.'}
                   </TableCell>
                 </TableRow>
               ) : (

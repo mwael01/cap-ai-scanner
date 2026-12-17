@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "editor": "esbuild src/components/paper-editor.ts --format=esm --outfile=../edge/edge_node/static/paper-editor.js",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

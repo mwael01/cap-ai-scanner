@@ -344,7 +344,7 @@ export function StudentsPage({
         <div className="space-y-6 lg:col-span-5 no-print">
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-indigo-600" /> Student Roster (
                   {filteredStudents.length})
@@ -445,15 +445,12 @@ export function StudentsPage({
           </Card>
 
           {/* Classes & Subjects Quick Manager */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Classes &amp; Subjects</CardTitle>
-              <CardDescription>
-                {dataset.classes.length} classes · {dataset.subjects.length} subjects
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-3 gap-2">
+          <details className="rounded-xl border border-slate-200 bg-white p-5">
+            <summary className="cursor-pointer text-sm font-semibold">
+              Manage classes ({dataset.classes.length}) and subjects ({dataset.subjects.length})
+            </summary>
+            <div className="mt-4 space-y-4">
+              <div className="grid sm:grid-cols-2 gap-2">
                 <Input
                   placeholder="Class code (e.g. 12C)"
                   value={newClassCode}
@@ -464,11 +461,11 @@ export function StudentsPage({
                   value={newClassName}
                   onChange={(e) => setNewClassName(e.target.value)}
                 />
-                <Button size="sm" onClick={() => void handleCreateClass()} disabled={busy}>
+                <Button className="sm:col-span-2" size="sm" onClick={() => void handleCreateClass()} disabled={busy}>
                   <Plus className="h-3.5 w-3.5" /> Add Class
                 </Button>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid sm:grid-cols-2 gap-2">
                 <Input
                   placeholder="Subject code (CHEM)"
                   value={newSubjectCode}
@@ -479,12 +476,12 @@ export function StudentsPage({
                   value={newSubjectName}
                   onChange={(e) => setNewSubjectName(e.target.value)}
                 />
-                <Button size="sm" onClick={() => void handleCreateSubject()} disabled={busy}>
+                <Button className="sm:col-span-2" size="sm" onClick={() => void handleCreateSubject()} disabled={busy}>
                   <Plus className="h-3.5 w-3.5" /> Add Subject
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </details>
         </div>
 
         {/* Right: Individual Student Profile & Progress */}

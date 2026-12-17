@@ -74,7 +74,7 @@ class SemanticRubricGrader:
     def backend_name(self) -> str:
         return self._backend
 
-    def load(self) -> None:
+    def load(self, *, weights: dict[str, bytes] | None = None) -> None:
         """Load ONNX encoder session if available and not in mock mode."""
         if self.mock_mode:
             self._backend = "mock"
@@ -82,7 +82,7 @@ class SemanticRubricGrader:
         if self._session is not None:
             return
         onnx_path = self.model_dir / "model.onnx"
-        if not onnx_path.exists():
+        if weights is None and not onnx_path.exists():
             logger.warning(
                 f"ONNX grader weights not found at {onnx_path}; "
                 "using lexical-cosine fallback."
@@ -95,8 +95,12 @@ class SemanticRubricGrader:
             from transformers import AutoTokenizer
 
             self._tokenizer = AutoTokenizer.from_pretrained(str(self.model_dir))
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 1
             self._session = ort.InferenceSession(
-                str(onnx_path), providers=["CPUExecutionProvider"]
+                weights.pop(onnx_path.name) if weights is not None else str(onnx_path),
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
             )
             self._backend = "deberta-sbert-onnx"
             logger.info(f"Loaded ONNX semantic grader from {self.model_dir}")
@@ -144,20 +148,24 @@ class SemanticRubricGrader:
             return float(np.clip(np.dot(v1, v2), 0.0, 1.0))
 
         # Deterministic cosine + fuzzy token overlap fallback for tests/offline.
-        t_stu = _tokenize(student_text)
-        t_ref = _tokenize(model_answer)
+        # Compare content words so concise answers aren't penalized for phrasing.
+        stop = {"a", "an", "the", "and", "in", "during", "through", "of", "to"}
+        t_stu = set(_tokenize(student_text)) - stop
+        t_ref = set(_tokenize(model_answer)) - stop
         if not t_stu or not t_ref:
             return 0.0
-        matched = 0
-        for ref_tok in t_ref:
-            if any(
-                fuzz.ratio(ref_tok, stu_tok) >= self.fuzzy_threshold
-                for stu_tok in t_stu
-            ):
-                matched += 1
-        recall = matched / len(t_ref)
+        shared = t_ref & t_stu
+        remaining = t_stu - shared
+        for ref_tok in sorted(t_ref - shared):
+            best = max(
+                ((fuzz.ratio(ref_tok, tok), tok) for tok in remaining),
+                default=(0, ""),
+            )
+            if best[0] >= self.fuzzy_threshold and remaining:
+                remaining.remove(best[1])
+        cosine = (len(t_stu) - len(remaining)) / (len(t_stu) * len(t_ref)) ** 0.5
         token_set = fuzz.token_set_ratio(student_text.lower(), model_answer.lower())
-        return float(np.clip(0.55 * recall + 0.45 * (token_set / 100.0), 0.0, 1.0))
+        return float(np.clip(0.55 * cosine + 0.45 * (token_set / 100.0), 0.0, 1.0))
 
     @staticmethod
     def _has_negation_near(student_text: str, candidate: str) -> bool:
@@ -207,8 +215,12 @@ class SemanticRubricGrader:
 
         for kw in rubric.required_keywords:
             candidates = [kw, *rubric.synonyms.get(kw, [])]
+            # Short abbreviations such as ETC must be words, not substrings.
             best_score = max(
-                fuzz.partial_ratio(cand.lower(), lowered) for cand in candidates
+                (100 if cand.lower() in _tokenize(lowered) else 0)
+                if len(cand) <= 3
+                else fuzz.partial_ratio(cand.lower(), lowered)
+                for cand in candidates
             )
             if best_score >= self.fuzzy_threshold:
                 if any(self._has_negation_near(lowered, cand) for cand in candidates):
@@ -233,7 +245,8 @@ class SemanticRubricGrader:
         matched_misconceptions = [
             phrase
             for phrase in rubric.misconceptions
-            if fuzz.partial_ratio(phrase.lower(), lowered) >= self.fuzzy_threshold
+            if re.search(r"\b" + re.escape(phrase.lower()) + r"\b", lowered)
+            and not self._has_negation_near(lowered, phrase)
         ]
         penalty = 0.0
         if negated_count and rubric.required_keywords:

@@ -13,7 +13,41 @@ let live = false,
 let cameraMode = "usb";
 let previewRotation = 90,
   sensorAspect = 1920 / 1080;
+const sectionLinks = [...document.querySelectorAll("#sections a")];
+const studentViews = new Set(["roster", "groups", "review", "progress"]);
+function showSection() {
+  const section = sectionLinks.find(link => link.hash === location.hash)?.hash.slice(1) ||
+    (location.pathname === "/diagnostics" ? "camera" : "roster");
+  const students = studentViews.has(section);
+  const title = students ? "Students" : "Diagnostics";
+  $("workspace-title").textContent = title;
+  document.title = title + " · CAP AI Scanner";
+  $("connection").hidden = students;
+  $("telemetry").hidden = students;
+  $("notice").hidden = true;
+  for (const link of document.querySelectorAll(".tabs a")) {
+    if (link.pathname === (students ? "/local-dashboard" : "/diagnostics")) {
+      link.setAttribute("aria-current", "page");
+    } else link.removeAttribute("aria-current");
+  }
+  for (const link of sectionLinks) {
+    const id = link.hash.slice(1);
+    link.hidden = studentViews.has(id) !== students;
+    $(id).hidden = id !== section;
+    if (id === section) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+  if (section !== "camera" && live) {
+    live = false;
+    $("preview-toggle").textContent = "Start preview";
+    if (cameraMode === "usb") setLiveStream();
+  }
+  if (location.hash !== "#workspace") window.scrollTo({top: 0, behavior: "instant"});
+}
+window.addEventListener("hashchange", showSection);
+showSection();
 const notice = (message, error = false) => {
+  $("notice").hidden = !message;
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
 };
@@ -690,7 +724,9 @@ $("sync-run").addEventListener("click", () =>
   }),
 );
 async function initialize() {
-  await action(async () => {
+  const rosterWorkspace = initRosterWorkspace({ request, action, notice });
+  await action(() => rosterWorkspace.refreshAll());
+  if (!$("connection").hidden) await action(async () => {
     const info = await request("/camera/info");
     cameraMode = info.mode;
     sensorAspect = info.requested_size[0] / info.requested_size[1];
@@ -717,7 +753,7 @@ async function initialize() {
       cameraMode === "mock" ? "Demo camera" : "Camera not yet tested";
     $("telemetry").textContent =
       `${health.device} · ${health.architecture} · ${health.ram_used_mb ?? "—"} MB RAM used · ${health.cpu_temp_c ?? "—"} °C`;
-    notice(
+    if (!$("camera").hidden) notice(
       cameraMode === "mock"
         ? "Demo mode: images are loaded from disk. Timings and measurements do not verify physical camera performance."
         : `Ready to test ${info.source}. Requested ${info.requested_size.join(" × ")} pixels; the actual resolution is reported after capture.`,
@@ -725,8 +761,6 @@ async function initialize() {
     await history();
     renderPeripherals(await request("/peripherals/status"));
     await refreshSync();
-    const rosterWorkspace = initRosterWorkspace({ request, action, notice });
-    await rosterWorkspace.refreshAll();
     let saved;
     try {
       saved = localStorage.getItem("cap-camera-session");
@@ -741,7 +775,7 @@ async function initialize() {
       }
     }
   });
-  if (cameraMode !== "usb") previewLoop();
+  if (!$("connection").hidden && cameraMode !== "usb") previewLoop();
 }
 window.addEventListener("pagehide", () => {
   live = false;

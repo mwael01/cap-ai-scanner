@@ -133,7 +133,9 @@ def _score_items(
                     status_code=422,
                     detail=f"Missing crop image for question {qid}.",
                 )
-            ocr_res = ocr.transcribe_crop(raw, mock_text=item.mock_ocr_text)
+            ocr_res = ocr.transcribe_crop(
+                raw, mock_text=item.mock_ocr_text, fast_draft=item.fast_draft
+            )
             ocr_text = ocr_res.text
             ocr_conf = ocr_res.confidence
             line_count = ocr_res.line_count
@@ -335,6 +337,8 @@ def health(request: Request) -> dict[str, Any]:
 
 @router.post("/score-heavy", response_model=ScoreHeavyResponse)
 def score_heavy(request: Request, body: ScoreHeavyRequest) -> ScoreHeavyResponse:
+    if any(item.fast_draft for item in body.rubrics):
+        body.finalize = False
     t0 = time.perf_counter()
     active_questions: list[dict[str, Any]] | None = None
     crop_bytes_by_qid: dict[str, bytes] = {}

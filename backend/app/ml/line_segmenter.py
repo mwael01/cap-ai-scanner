@@ -21,6 +21,7 @@ def segment_lines(
     min_line_height: int = 16,
     ink_ratio_threshold: float = 0.015,
     pad_y: int = 6,
+    threshold_offset: int = 12,
 ) -> list[np.ndarray]:
     """Split a handwritten crop into horizontal text lines using ink projection.
 
@@ -36,7 +37,7 @@ def segment_lines(
         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY_INV,
         25,
-        12,
+        threshold_offset,
     )
     # Remove isolated speckle noise while keeping horizontal stroke continuity.
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 3))
@@ -71,7 +72,28 @@ def segment_lines(
             spans.append((start, end))
 
     if not spans:
-        return [bgr]
+        # A printed box edge alone should never produce invented handwriting.
+        return [] if not np.any(active[pad_y:-pad_y]) else [bgr]
+
+    # Descenders sometimes bridge two rows. Split only at a deep valley
+    # between two sustained peaks, never on a single thin horizontal stroke.
+    ink = np.convolve((binary > 0).mean(axis=1), np.ones(9) / 9, mode="same")
+    separated = []
+    for top, bottom in spans:
+        while bottom - top >= 80:
+            row = ink[top:bottom]
+            floor = np.minimum(
+                np.maximum.accumulate(row), np.maximum.accumulate(row[::-1])[::-1]
+            )
+            ratios = row / np.maximum(floor, 1e-6)
+            ratios[floor < 0.045] = 1
+            split = 35 + int(np.argmin(ratios[35:-35]))
+            if ratios[split] > 0.24:
+                break
+            separated.append((top, top + split))
+            top += split
+        separated.append((top, bottom))
+    spans = separated
 
     lines: list[np.ndarray] = []
     for y0, y1 in spans:

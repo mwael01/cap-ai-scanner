@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EDGE_ROOT = Path(__file__).resolve().parents[1]
@@ -13,9 +13,13 @@ class Settings(BaseSettings):
     """Environment variables override values in edge/.env."""
 
     model_config = SettingsConfigDict(
-        env_file=EDGE_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=(EDGE_ROOT / ".env", EDGE_ROOT / ".env.heavy"),
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
+    heavy_api_url: str = "https://cap-bio-inference.vercel.app"
+    heavy_api_key: SecretStr | None = None
     mock_camera: bool = False
     camera_backend: Literal["usb", "rpicam"] = "usb"
     usb_camera_device: str = "/dev/video0"

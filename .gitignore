@@ -44,3 +44,5 @@ edge/data/
 .playwright-cli/
 templates/output/
 output/
+
+/edge/.env.heavy

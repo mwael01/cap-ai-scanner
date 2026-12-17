@@ -28,11 +28,36 @@ let busy = false;
 let resultsRequest = 0;
 let events;
 let timer;
+let prepareTimer;
+let activeUntil = Date.now() + 300000;
 
-async function request(path, data) {
+async function prepareWritten() {
+  clearTimeout(prepareTimer);
+  const target = exam.value;
+  const label = $("ai-readiness");
+  if (!target || document.hidden || Date.now() > activeUntil) {
+    label.hidden = true;
+    return;
+  }
+  const path = "/exams/local/" + encodeURIComponent(target) + "/written/prepare";
+  const {state} = await request(path, {}).catch(() => ({state: "unavailable"}));
+  if (target !== exam.value) return;
+  label.hidden = state === "idle";
+  label.textContent = {loading: "AI warming up", ready: "AI ready",
+    unavailable: "AI warm-up failed · Scans will be saved"}[state] || "";
+  clearTimeout(prepareTimer);
+  if (!label.hidden) prepareTimer = setTimeout(prepareWritten, state === "loading" ? 1500 : 60000);
+}
+
+function beginWarmup() {
+  activeUntil = Date.now() + 300000;
+  void prepareWritten();
+}
+
+async function request(path, data, timeout = 10000) {
   const response = await fetch(path, {
     cache: "no-store",
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeout),
     ...(data && {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -61,6 +86,87 @@ function fillRows(id, rows, empty) {
     const row = tbody.insertRow();
     for (const value of values) row.insertCell().append(value);
   }
+}
+
+function writtenReview(item) {
+  if (item.grading_status === "final" && item.grading_note?.startsWith("AI grade")) {
+    return item.grading_note;
+  }
+  if (item.grading_status !== "pending_heavy_ai") {
+    return gradingStates[item.grading_status] || item.grading_status;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Grading written answers";
+  button.onclick = async () => {
+    const path = "/submissions/local/" + encodeURIComponent(item.id);
+    const dialog = document.createElement("dialog");
+    dialog.className = "written-review";
+    dialog.innerHTML = `<button type="button" style="float:right">Close</button>
+      <h2>Written answers</h2>
+      <p>Automatic grades appear when ready. Individual previews leave saved marks unchanged.</p>
+      <section>Loading crops…</section>`;
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    const section = dialog.querySelector("section");
+    try {
+      const report = await request(path);
+      section.replaceChildren();
+      const enqueue = document.createElement("button");
+      enqueue.textContent = "Queue all saved answers with exam references";
+      enqueue.onclick = async () => {
+        try {
+          await request(path + "/queue-written", {});
+          enqueue.disabled = true;
+          enqueue.textContent = "Queued for automatic grading";
+        } catch (error) { showError(error.message); dialog.close(); }
+      };
+      section.append(enqueue);
+      for (const crop of report.grading.crops) {
+        if (!["short_answer", "essay"].includes(crop.kind)) continue;
+        const form = document.createElement("form");
+        form.innerHTML = `<h3></h3><img style="max-width:100%" alt="Written answer">
+          <label>Teacher reference<textarea required maxlength="4000" rows="3" style="display:block;width:100%"></textarea></label>
+          <button type="submit">Preview score</button>
+          <output style="display:block;white-space:pre-wrap;overflow-wrap:anywhere" aria-live="polite"></output>`;
+        form.querySelector("h3").textContent = crop.id + " · " + crop.points + " points";
+        const image = form.querySelector("img");
+        if (report.images?.[crop.id]) image.src = report.images[crop.id];
+        else image.hidden = true;
+        const answer = form.querySelector("textarea");
+        const submit = form.querySelector("button");
+        const output = form.querySelector("output");
+        answer.oninput = () => output.textContent = "";
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          submit.disabled = answer.disabled = true;
+          output.textContent = "Reading and scoring… The first request may take longer.";
+          try {
+            const draft = await request(path + "/written/" + encodeURIComponent(crop.id),
+              { model_answer: answer.value }, 135000);
+            const q = draft.questions[0];
+            output.textContent = [
+              "Preview · " + q.awarded_points + "/" + q.max_points,
+              "OCR · " + (q.ocr_text || "No text detected"),
+              "OCR confidence · " + Math.round(100 * q.ocr_confidence) + "%",
+              q.feedback,
+              "OCR " + gradingTime(q.ocr_ms) + " · Grading " + gradingTime(q.grading_ms),
+            ].join("\n");
+          } catch (error) {
+            output.textContent = error.message;
+          } finally {
+            submit.disabled = answer.disabled = false;
+          }
+        };
+        section.append(form);
+      }
+    } catch (error) {
+      section.textContent = error.message;
+    }
+  };
+  return button;
 }
 
 function gradingTime(ms) {
@@ -119,8 +225,9 @@ async function showScores() {
   });
   const completed = scores.items.map((item) => [
     [item.student_code, item.student_name].filter(Boolean).join(" · ") || "Unassigned",
-    `${item.objective_score}/${item.objective_max_score}`,
-    gradingStates[item.grading_status] || item.grading_status,
+    item.grading_status === "pending_heavy_ai" ? "Grading…"
+      : `${item.earned_points ?? item.objective_score}/${item.max_points ?? item.objective_max_score}`,
+    writtenReview(item),
     gradingTime(item.grading_ms),
     item.sync_status === "synced" ? "Synced" : "Queued",
   ]);
@@ -132,12 +239,12 @@ async function refreshSavedScores() {
   await Promise.all([
     showScores(),
     request("/sync/status").then((sync) => {
-      const label = !sync.configured ? "Supabase setup required" :
-        !sync.enabled ? "Supabase sync paused" :
+      const label = !sync.configured ? "Sync not configured" :
+        !sync.enabled ? "Sync paused" :
         sync.open_conflicts ? "Sync needs review" :
         sync.last_error ? "Sync will retry" :
-        sync.total_pending ? "Changes queued for Supabase" :
-        sync.last_sync_at ? "Supabase up to date" : "Waiting for Supabase";
+        sync.total_pending ? "Changes queued" :
+        sync.last_sync_at ? "Synced" : "Waiting to sync";
       $("sync-status").textContent = label;
     }),
   ]);
@@ -191,6 +298,7 @@ $("scan-controls").addEventListener("submit", async (event) => {
       enabled: !armed,
       exam_id: exam.value || null,
     });
+    if (!armed) beginWarmup();
   } catch (error) {
     showError(error.message);
   } finally {
@@ -236,10 +344,12 @@ async function initialize() {
   exam.value = initial.options.exam_id || "";
   if (exam.selectedIndex < 0) exam.selectedIndex = 0;
   showStatus(initial);
+  beginWarmup();
   events = new EventSource("/scanner/events");
   events.onmessage = ({ data }) => {
     const next = JSON.parse(data);
     if (busy) return;
+    if (next.queue.jobs[0]?.id !== status.queue.jobs[0]?.id) beginWarmup();
     if (next.options.exam_id && next.options.exam_id !== status.options.exam_id) {
       exam.value = next.options.exam_id;
       if (exam.selectedIndex < 0) exam.selectedIndex = 0;
@@ -254,6 +364,63 @@ async function initialize() {
 window.addEventListener("pagehide", () => {
   events?.close();
   clearInterval(timer);
+  clearTimeout(prepareTimer);
   preview.removeAttribute("src");
 });
+$("written-settings").onclick = async () => {
+  const target = exam.value;
+  if (!target) return showError("Select an exam first.");
+  const path = "/exams/local/" + encodeURIComponent(target) + "/written";
+  const dialog = $("rubric-dialog");
+  try {
+    const data = await request(path);
+    if (!data.questions.length) return showError("This exam has no written questions.");
+    $("rubric-info").textContent = (Object.keys(data.references).length ? "Enabled" : "Disabled")
+      + " · " + data.pending + " queued · " + data.retrying + " retrying. "
+      + "AI prepares while you scan the pages in order.";
+    const fields = $("rubric-fields");
+    fields.replaceChildren();
+    for (const q of data.questions) {
+      const label = document.createElement("label");
+      label.textContent = q.id + " · " + q.prompt;
+      const input = document.createElement("textarea");
+      input.name = q.id;
+      input.required = true;
+      input.maxLength = 4000;
+      input.rows = 3;
+      input.style.width = "100%";
+      input.value = data.references[q.id]?.model_answer || "";
+      label.append(input);
+      const rubric = data.references[q.id];
+      if (rubric?.required_keywords?.length) {
+        const info = document.createElement("small");
+        info.textContent = Math.round(rubric.keyword_weight * 100) + "% concept coverage · "
+          + rubric.required_keywords.join(", ");
+        label.append(info);
+      }
+      fields.append(label);
+    }
+    const save = async (refs) => {
+      try {
+        await request(path, refs);
+        beginWarmup();
+        dialog.close();
+        $("scan-error").hidden = true;
+        $("written-settings").textContent = Object.keys(refs).length
+          ? "Automatic written grading · Enabled" : "Automatic written grading · Disabled";
+      } catch (error) { dialog.close(); showError(error.message); }
+    };
+    $("rubric-form").onsubmit = (e) => {
+      e.preventDefault();
+      save(Object.fromEntries(Array.from(new FormData(e.target), ([id, value]) =>
+        [id, { ...data.references[id], model_answer: value.trim() }])));
+    };
+    $("rubric-close").onclick = () => dialog.close();
+    $("rubric-disable").onclick = () => save({});
+    dialog.showModal();
+  } catch (error) { showError(error.message); }
+};
+exam.addEventListener("change", () => { $("written-settings").textContent = "Automatic written grading"; });
+exam.addEventListener("change", beginWarmup);
+document.addEventListener("visibilitychange", beginWarmup);
 initialize().catch((error) => showError(error.message));

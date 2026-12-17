@@ -61,6 +61,8 @@ export function SubmissionStudio({
   const [corrPoints, setCorrPoints] = useState('');
   const [corrReason, setCorrReason] = useState('');
   const [corrFeedback, setCorrFeedback] = useState('');
+  const [reviewBase, setReviewBase] = useState('');
+  const [marks, setMarks] = useState<Record<string, string>>({});
 
   const activeSub = useMemo(
     () =>
@@ -112,11 +114,22 @@ export function SubmissionStudio({
     [activeSub, dataset.submission_answers],
   );
 
-  const approved = activeSub?.active_grading_revision_ref ? revisionById.get(activeSub.active_grading_revision_ref) : undefined;
-  const approvedAnswers = Array.isArray(approved?.answers_json)
-    ? approved.answers_json as (Partial<SubmissionAnswer> & Record<string, unknown>)[] : [];
+  const activeRevision = activeSub?.active_grading_revision_ref ? revisionById.get(activeSub.active_grading_revision_ref) : undefined;
+  const activeAnswers = Array.isArray(activeRevision?.answers_json)
+    ? activeRevision.answers_json as (Partial<SubmissionAnswer> & Record<string, unknown>)[] : [];
+  const written = activeAnswers.filter(a => typeof a.ocr_text === 'string');
+  const hasWritten = written.length > 0;
+
+  const aiGrade = hasWritten && activeRevision?.source === 'automated';
+  const refining = aiGrade && activeRevision?.reason === 'AI grade · Checking handwriting';
+  const stale = reviewBase !== [activeSub?.id, activeSub?.revision, activeRevision?.id].join('/');
+  const invalidMarks = hasWritten && activeAnswers.some(a => {
+    const value = marks[String(a.question_id)];
+    return !value?.trim() || !Number.isFinite(Number(value)) ||
+      Number(value) < 0 || Number(value) > Number(a.max_points);
+  });
   const subAnswers = originalAnswers.map<SubmissionAnswer>((original) => {
-    const answer = approvedAnswers.find((item) => item?.question_id === original.question_id);
+    const answer = activeAnswers.find((item) => item?.question_id === original.question_id);
     if (!answer) return original;
     return {
       ...original,
@@ -176,7 +189,7 @@ export function SubmissionStudio({
     || scannableExams[0]?.id || '';
   const handleScanFromPi = async (upload = false) => {
     if (!chosenExam) { setStatusMsg('Choose an exam before scanning.'); return; }
-    setBusy(true); setStatusMsg('Waiting for the Pi through Supabase…');
+    setBusy(true); setStatusMsg('Waiting for the scanner…');
     try {
       const result = await requestScanner(upload ? 'upload_scan' : 'capture', { exam_id: chosenExam }, upload ? uploadedFile! : undefined);
       const paper = result.paper_status as { complete: boolean; missing_pages: number[] } | undefined;
@@ -241,13 +254,15 @@ export function SubmissionStudio({
   const openCorrection = () => {
     if (!resolvedScore) return;
     setCorrPoints(String(resolvedScore.earnedPoints));
+    setReviewBase([activeSub?.id, activeSub?.revision, activeRevision?.id].join('/'));
+    setMarks(Object.fromEntries(activeAnswers.map(a => [String(a.question_id), String(a.awarded_points)])));
     setCorrReason('');
     setCorrFeedback('');
     setCorrOpen(true);
   };
 
   const handleSubmitCorrection = async () => {
-    if (!supabase || !activeSub || !resolvedScore || !corrReason.trim()) return;
+    if (!supabase || !activeSub || !resolvedScore || !corrReason.trim() || stale || invalidMarks) return;
     setBusy(true);
     setStatusMsg(null);
     try {
@@ -255,17 +270,21 @@ export function SubmissionStudio({
       const nextRevNum =
         subRevisions.length > 0 ? Math.max(...subRevisions.map((r) => r.revision_number)) + 1 : 1;
       const newRevId = newUuidHex();
-      const earned = Math.max(0, Math.min(resolvedScore.maxPoints, Number(corrPoints) || 0));
+      const reviewed = hasWritten ? activeAnswers.map(a => ({
+        ...a, awarded_points: Number(marks[String(a.question_id)]), needs_review: false, status: 'reviewed',
+      })) : [];
+      const earned = hasWritten ? reviewed.reduce((sum, a) => sum + a.awarded_points, 0)
+        : Math.max(0, Math.min(resolvedScore.maxPoints, Number(corrPoints) || 0));
 
       const { error: revErr } = await supabase.from('grading_revisions').insert({
         id: newRevId,
         submission_ref: activeSub.id,
-        exam_id: activeSub.exam_id,
+        exam_id: activeRevision?.exam_id ?? activeSub.exam_id,
         revision_number: nextRevNum,
         earned_points: earned,
         max_points: resolvedScore.maxPoints,
-        answers_json: [],
-        feedback_json: corrFeedback.trim() ? { teacher_note: corrFeedback.trim() } : {},
+        answers_json: reviewed,
+        feedback_json: { ...(hasWritten ? activeRevision?.feedback_json : {}), ...(corrFeedback.trim() ? { teacher_note: corrFeedback.trim() } : {}) },
         source: 'teacher',
         reason: corrReason.trim(),
         reviewer: 'Teacher Dashboard',
@@ -305,7 +324,7 @@ export function SubmissionStudio({
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-72">
+          <div className="w-full sm:w-72">
             <Select
               aria-label="Select submission"
               value={activeSub?.id ?? ''}
@@ -336,7 +355,7 @@ export function SubmissionStudio({
           <Select aria-label="Exam to scan" className="w-52" value={chosenExam} onChange={(event) => setCaptureExamId(event.target.value)}><option value="">Choose an exam</option>{scannableExams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</Select>
           {uploadedFile && <Button size="sm" disabled={busy} onClick={() => void handleScanFromPi(true)}>Grade uploaded JPEG</Button>}
           <Button size="sm" onClick={() => void handleScanFromPi()} disabled={busy}>
-            <Camera className="h-4 w-4" /> Scan from Raspberry Pi
+            <Camera className="h-4 w-4" /> Scan page
           </Button>
           <div
             {...getRootProps()}
@@ -347,7 +366,7 @@ export function SubmissionStudio({
             }`}
           >
             <input {...getInputProps()} />
-            <Upload className="h-3.5 w-3.5" /> Upload Exam Image
+            <Upload className="h-3.5 w-3.5" /> Upload JPEG
           </div>
         </div>
       </div>
@@ -361,14 +380,14 @@ export function SubmissionStudio({
       {!activeSub ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-slate-400">
-            No submissions found. Trigger a scan from the Pi or run `make edge-seed`.
+            Select an exam above, then scan a page or upload a JPEG.
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left: Zoomable Sheet Viewer */}
           <Card className="lg:col-span-7">
-            <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <div className="flex gap-1">
                 {(['annotated', 'warped', 'raw'] as const).map((mode) => (
                   <Button
@@ -462,15 +481,27 @@ export function SubmissionStudio({
                 </Button>
               </CardHeader>
               <CardContent className="space-y-4">
-                {resolvedScore && (
+                {activeSub.grading_status === 'pending_heavy_ai' ? <p role="status">Grading written answers…</p> : resolvedScore && (
                   <div className="flex items-baseline justify-between rounded-lg bg-slate-50 p-3">
-                    <span className="text-xs font-medium text-slate-500">Active Revision Score</span>
+                    <span className="text-xs font-medium text-slate-500">{aiGrade ? 'AI grade' : 'Grade'}</span>
                     <span className="text-2xl font-bold text-indigo-600">
-                      {resolvedScore.earnedPoints.toFixed(1)} / {resolvedScore.maxPoints.toFixed(1)}
+                      {resolvedScore.earnedPoints} / {resolvedScore.maxPoints}
                     </span>
                   </div>
                 )}
 
+                {refining && <p role="status" className="text-sm text-amber-800">Checking handwriting. The grade will update automatically if the score changes.</p>}
+                {written.map(a => (
+                  <section key={String(a.question_id)} className="space-y-2 rounded-lg border p-3 text-sm">
+                    <strong>{a.question_id} · {a.awarded_points}/{a.max_points}</strong>
+                    <p className="text-xs text-slate-500">OCR confidence {Math.round(Number(a.ocr_confidence) * 100)}%</p>
+                    <p className="whitespace-pre-wrap break-words">{String(a.ocr_text || 'No text detected')}</p>
+                    <p>{String(a.feedback ?? '')}</p>
+                    <details><summary>Reference answer</summary>
+                      {String((a.reference as {model_answer?: string})?.model_answer ?? '')}
+                    </details>
+                  </section>
+                ))}
                 {/* Link / Reassign Student */}
                 <div className="space-y-2 rounded-lg border border-slate-200 p-3">
                   <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -584,14 +615,22 @@ export function SubmissionStudio({
       <Dialog open={corrOpen} onOpenChange={setCorrOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record Teacher Grading Correction</DialogTitle>
+            <DialogTitle>Correct score</DialogTitle>
             <DialogDescription>
               Appends a new grading revision while preserving the original automated result and
               audit history. Reason is required.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div>
+          <div className="max-h-[65vh] space-y-3 overflow-y-auto">
+            {stale && <p role="alert">This submission changed. Close and reopen the correction.</p>}
+            {hasWritten ? activeAnswers.map(a => (
+              <label className="block text-sm" key={String(a.question_id)}>
+                {a.question_id} · out of {a.max_points} {a.ocr_text ? '· ' + String(a.ocr_text) : ''}
+                <Input type="number" step="any" min={0} max={a.max_points}
+                  value={marks[String(a.question_id)] ?? ''}
+                  onChange={e => setMarks({...marks, [String(a.question_id)]: e.target.value})} />
+              </label>
+            )) : <div>
               <label className="text-xs font-medium text-slate-700">
                 Updated Earned Points (Max {resolvedScore?.maxPoints ?? 10})
               </label>
@@ -601,9 +640,9 @@ export function SubmissionStudio({
                 value={corrPoints}
                 onChange={(e) => setCorrPoints(e.target.value)}
               />
-            </div>
+            </div>}
             <div>
-              <label className="text-xs font-medium text-slate-700">Correction Reason *</label>
+              <label className="text-xs font-medium text-slate-700">Correction reason *</label>
               <Input
                 value={corrReason}
                 onChange={(e) => setCorrReason(e.target.value)}
@@ -625,7 +664,7 @@ export function SubmissionStudio({
                 Cancel
               </Button>
               <Button
-                disabled={!corrReason.trim() || busy}
+                disabled={!corrReason.trim() || busy || invalidMarks || stale}
                 onClick={() => void handleSubmitCorrection()}
               >
                 Save Revision

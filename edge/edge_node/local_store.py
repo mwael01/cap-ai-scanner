@@ -116,7 +116,8 @@ class LocalStore(
         self._migration_backup: str | None = None
 
     def _raw_connection(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=0.25, isolation_level="IMMEDIATE")
+        # A concurrent sync can hold the writer lock for several SD-card flushes.
+        db = sqlite3.connect(self.path, timeout=2.0, isolation_level="IMMEDIATE")
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -164,6 +165,27 @@ class LocalStore(
                     self.ensure_sync_tables(db)
                     self.ensure_paper_tables(db)
                     self.ensure_cloud_tables(db)
+                    db.executescript("""
+                    CREATE TABLE IF NOT EXISTS written_rubrics(
+                      exam_id TEXT PRIMARY KEY REFERENCES local_exams(id),
+                      refs TEXT NOT NULL);
+                    CREATE TABLE IF NOT EXISTS written_jobs(
+                      base TEXT PRIMARY KEY REFERENCES local_grading_revisions(id),
+                      refs TEXT NOT NULL, attempts INTEGER DEFAULT 0,
+                      retry_at REAL DEFAULT 0);
+                    CREATE TRIGGER IF NOT EXISTS queue_written
+                    AFTER UPDATE OF active_grading_revision_ref ON local_submissions
+                    WHEN NEW.grading_status='pending_heavy_ai'
+                    AND NEW.active_grading_revision_ref IS NOT
+                        OLD.active_grading_revision_ref
+                    BEGIN
+                      INSERT OR IGNORE INTO written_jobs(base, refs)
+                      SELECT r.id,w.refs FROM local_grading_revisions r
+                      JOIN written_rubrics w ON w.exam_id=r.exam_id
+                      WHERE r.id=NEW.active_grading_revision_ref
+                      AND r.source='automated' AND r.finalized_at IS NULL;
+                    END;
+                    """)
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
                 self._initialized = True
             except (sqlite3.Error, OSError) as exc:
@@ -410,6 +432,13 @@ demo_sample,
 """
             "objective_score,objective_max_score,needs_review,sync_status,"
             "student_ref,assignment_ref,identity_status,grading_status,revision,"
+            "(SELECT earned_points FROM local_grading_revisions "
+            "WHERE id=active_grading_revision_ref) AS earned_points,"
+            "(SELECT max_points FROM local_grading_revisions "
+            "WHERE id=active_grading_revision_ref) AS max_points,"
+            "(SELECT reason FROM local_grading_revisions "
+            "WHERE id=active_grading_revision_ref AND source='automated') "
+            "AS grading_note,"
             "(SELECT name FROM local_students WHERE id=student_ref) AS student_name,"
             "(SELECT student_code FROM local_students WHERE id=student_ref) "
             "AS student_code,report_json "

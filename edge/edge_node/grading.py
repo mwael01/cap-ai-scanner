@@ -1,5 +1,6 @@
 """Bounded local CV/OMR. No network, database, OCR, or heavy inference imports."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -342,6 +343,7 @@ def grade_sheet(
     inspection: QualityInspection,
     calibration: Calibration | None = None,
     expected_exam_id: str | None = None,
+    on_crops: Callable[[dict, list[dict], dict[str, bytes]], None] | None = None,
 ) -> GradedSheet:
     started = perf_counter()
     warped, alignment_error, radial_coefficient = warp_sheet(
@@ -484,6 +486,17 @@ def grade_sheet(
     maximum = sum(q.points for q in template.questions)
     grading_ms = (perf_counter() - grading_started) * 1000
     annotation_started = perf_counter()
+    images = {"raw": data}
+    for crop in template.crops:
+        images[crop.id] = jpeg(warped[crop.bbox.slices()])
+    if paper and on_crops and template.crops:
+        written = [
+            c.model_dump()
+            for c in template.crops
+            if c.kind in ("essay", "short_answer")
+        ]
+        if written:
+            on_crops(paper, written, {c["id"]: images[c["id"]] for c in written})
     overlay = cv2.cvtColor(warped, cv2.COLOR_GRAY2BGR)
     for question, answer in zip(template.questions, answers, strict=True):
         color = (
@@ -584,10 +597,9 @@ def grade_sheet(
                     (185, 185, 185),
                     1,
                 )
-    images = {"raw": data, "warped": jpeg(warped)}
+    images["warped"] = jpeg(warped)
     crops = []
     for crop in template.crops:
-        images[crop.id] = jpeg(warped[crop.bbox.slices()])
         cv2.rectangle(
             overlay,
             (crop.bbox.x, crop.bbox.y),

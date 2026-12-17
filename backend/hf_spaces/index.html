@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-kind="KIND">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIO · Capstone lab</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eff4f1;color:#123e35;font:16px/1.55 system-ui}
+main{width:min(720px,94%);margin:5vh auto;padding:clamp(20px,5vw,46px);background:white;border:1px solid #d5e4dc;border-radius:22px}
+header{font-weight:750;letter-spacing:.13em;font-size:12px;color:#09785c}
+h1{font-size:clamp(26px,5vw,40px);line-height:1.15;letter-spacing:-.04em;margin:18px 0 8px}
+p,footer{color:#48635e;margin:8px 0 22px}
+label{display:block;font-weight:600;margin:14px 0}
+input,textarea,button,output{display:block;width:100%;padding:14px;border:1px solid #abc4bc;border-radius:10px;font:inherit;font-weight:400;margin-top:6px;resize:vertical}
+input[type=number]{width:130px}
+button{color:white;background:#06684f;font-weight:650;cursor:pointer;border:none}
+button:disabled{opacity:.6;cursor:progress}
+output{background:#e8f7ef;border:none;overflow-wrap:anywhere;margin:16px 0}
+footer{font-size:14px;margin-bottom:0}
+img{max-width:100%;max-height:180px}
+</style>
+<main>
+<header>CAPSTONE &nbsp; / &nbsp; BIO PILOT</header>
+<h1></h1><p id="hint"></p>
+<form>
+<section></section>
+<button></button>
+</form>
+<output aria-live="polite">Ready for input</output>
+<footer>Runs on this device. The first run downloads the model. Training labels await teacher review. Accuracy on new students is unknown. Check every result before use.</footer>
+</main>
+<script type="module">
+const $=s=>document.querySelector(s)
+const kind=document.documentElement.dataset.kind, ocr=kind==='ocr'
+$('h1').textContent=ocr?'Handwriting reader':'Short-answer grader'
+$('#hint').textContent=ocr?'Crop one handwritten line tightly against a light background.':'Compare a response with a teacher’s reference. Similar wording can hide factual errors.'
+$('section').innerHTML=ocr?'<label>Line image<input type="file" accept="image/png,image/jpeg,image/webp" required></label><img alt="Line preview" hidden>':
+'<label>Student answer<textarea rows="3" required maxlength="2500"></textarea></label><label>Teacher reference<textarea rows="3" required maxlength="2500"></textarea></label><label>Maximum points<input type="number" value="5" min="0.01" step="0.01" max="1000" required></label>'
+const input=$('input'),out=$('output'),btn=$('button')
+btn.textContent=ocr?'Transcribe line':'Estimate points'
+if(ocr) input.onchange=()=>{
+ const img=$('img')
+ if(img.src) URL.revokeObjectURL(img.src)
+ img.hidden=!input.files.length
+ if(!img.hidden) img.src=URL.createObjectURL(input.files[0])
+}
+$('form').oninput=()=>out.textContent='Ready for input'
+async function pixels(){
+ const img=$('img')
+ await img.decode()
+ const c=document.createElement('canvas')
+ c.width=c.height=384
+ const ctx=c.getContext('2d')
+ ctx.fillStyle='white'
+ ctx.fillRect(0,0,384,384)
+ ctx.imageSmoothingQuality='high'
+ ctx.drawImage(img,0,0,384,384)
+ const rgba=ctx.getImageData(0,0,384,384).data,n=384*384,x=new Float32Array(3*n)
+ let dark=0,light=0
+ for(let i=0;i<n;i++){
+   for(let j=0;j<3;j++) x[j*n+i]=rgba[i*4+j]/127.5-1
+   if(x[i]<0.35)dark++
+   if(x[i]>0.6)light++
+ }
+ if(dark<80||light<500)throw Error('Insufficient contrast. Choose a clear handwritten line.')
+ return x
+}
+let run
+$('form').onsubmit=async e=>{
+ e.preventDefault()
+ const fields=[...document.querySelectorAll('input,textarea,button')]
+ fields.forEach(f=>f.disabled=true)
+ try{
+   const args=ocr?[await pixels()]:[...Array.from(document.querySelectorAll('textarea'),t=>t.value),input.valueAsNumber]
+   if(!run){
+     const {load}=await import('./inference.mjs')
+     run=await load(kind,async file=>{
+       out.textContent='Loading '+file+' …'
+       const res=await fetch('./'+file)
+       if(!res.ok)throw Error('Download failed. Reload to retry.')
+       return new Uint8Array(await res.arrayBuffer())
+     })
+   }
+   out.textContent=ocr?'Reading handwriting …':'Comparing answers …'
+   out.textContent=await run(...args)
+ }catch(err){out.textContent=err.message}
+ finally{fields.forEach(f=>f.disabled=false)}
+}
+</script>
+</html>

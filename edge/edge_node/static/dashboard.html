@@ -13,35 +13,29 @@
     <script type="module" src="/assets/dashboard.js"></script>
   </head>
   <body>
-    <a class="skip" href="#workspace">Skip to camera workspace</a>
+    <a class="skip" href="#workspace">Skip to main content</a>
     <header class="topbar">
       <a class="brand" href="/">CAP <span>AI SCANNER</span></a>
-      <span class="local">Local network workspace</span>
+      <span class="local">Raspberry Pi</span>
       <span id="connection" class="pill">Connecting…</span>
     </header>
     <main id="workspace">
-      <div class="page-heading">
-        <div>
-          <p class="eyebrow">SENSOR WORKSPACE / 01</p>
-          <h1>Camera test &amp; calibration</h1>
-          <p>Align the page. Check the measurements. Keep the evidence.</p>
-        </div>
-        <a href="/docs" class="text-link">API reference ↗</a>
-      </div>
       <nav class="tabs" aria-label="Workspace">
-        <a href="/">Scanner</a><a href="#camera">Camera &amp; quality</a
-        ><a href="#lens">Lens calibration</a
-        ><a href="#evidence">Test history</a
-        ><a href="#peripherals">Peripherals</a
-        ><a href="#sync">Cloud sync</a
-        ><a href="#roster">Students &amp; CSV</a
-        ><a href="/exam-papers">Exam papers &amp; PDFs</a
-        ><a href="#groups">Groups &amp; assignments</a
-        ><a href="#review">Review &amp; corrections</a
-        ><a href="#progress">Student progress</a>
+        <a href="/">Scanner</a>
+        <a href="/exam-papers">Exam papers</a>
+        <a href="/local-dashboard#roster">Students</a>
+        <a href="/diagnostics">Diagnostics</a>
+      </nav>
+      <div class="page-heading"><h1 id="workspace-title">Diagnostics</h1></div>
+      <nav id="sections" class="section-nav" aria-label="Sections">
+        <a href="#roster">Roster</a><a href="#groups">Groups &amp; assignments</a>
+        <a href="#review">Review &amp; corrections</a><a href="#progress">Progress</a>
+        <a href="#camera">Camera</a><a href="#lens">Lens calibration</a>
+        <a href="#evidence">Test history</a><a href="#peripherals">Hardware</a>
+        <a href="#sync">Cloud sync</a>
       </nav>
       <div id="notice" role="status" aria-live="polite">
-        Reading camera configuration…
+        Loading…
       </div>
       <section
         id="camera"
@@ -194,7 +188,6 @@
       <section id="lens" class="lens-section" aria-labelledby="lens-heading">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">OPTICAL CALIBRATION / 02</p>
             <h2 id="lens-heading">Correct lens distortion</h2>
           </div>
           <span id="active-lens" class="pill">No active profile</span>
@@ -312,7 +305,6 @@
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">MEASURED EVIDENCE / 03</p>
             <h2 id="evidence-heading">Focus &amp; test history</h2>
           </div>
           <button id="refresh-history" type="button">Refresh history</button>
@@ -363,7 +355,6 @@
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">HARDWARE DIAGNOSTICS / 04</p>
             <h2 id="peripherals-heading">Peripherals &amp; feedback test</h2>
           </div>
           <div class="toolbar">
@@ -450,8 +441,7 @@ Peripheral status will appear here.</pre
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">CLOUD PERSISTENCE / 05</p>
-            <h2 id="sync-heading">Supabase cloud sync</h2>
+            <h2 id="sync-heading">Cloud sync</h2>
           </div>
           <div class="toolbar">
             <button id="sync-refresh" type="button">Refresh sync status</button
@@ -501,8 +491,7 @@ Sync status will appear here.</pre
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">TEACHER WORKSPACE / 06</p>
-            <h2 id="roster-heading">Students &amp; CSV import</h2>
+            <h2 id="roster-heading">Student roster</h2>
           </div>
           <div class="toolbar">
             <button id="roster-refresh" type="button">Refresh roster</button>
@@ -594,7 +583,6 @@ No CSV preview yet.</pre
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">TEACHER WORKSPACE / 07</p>
             <h2 id="groups-heading">Groups, assessments &amp; assignments</h2>
           </div>
           <div class="toolbar">
@@ -660,8 +648,7 @@ No CSV preview yet.</pre
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">TEACHER WORKSPACE / 08</p>
-            <h2 id="review-heading">Unassigned review &amp; teacher corrections</h2>
+            <h2 id="review-heading">Review scans and correct scores</h2>
           </div>
           <div class="toolbar">
             <label class="inline-check">
@@ -736,8 +723,7 @@ No CSV preview yet.</pre
       >
         <div class="section-heading">
           <div>
-            <p class="eyebrow">TEACHER WORKSPACE / 09</p>
-            <h2 id="progress-heading">Individual student progress &amp; reports</h2>
+            <h2 id="progress-heading">Student progress</h2>
           </div>
           <div class="toolbar">
             <select id="progress-student-select"></select>
@@ -787,7 +773,7 @@ No CSV preview yet.</pre
         </div>
       </section>
       <footer>
-        <span>Capstone exhibition prototype · Edge camera lab</span
+        <span><a href="/docs">API reference</a></span
         ><span id="telemetry">Local processing · Offline assets</span>
       </footer>
     </main>

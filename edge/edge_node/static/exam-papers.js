@@ -1,3 +1,4 @@
+import { mountPaperEditor } from "./paper-editor.js";
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -11,29 +12,7 @@ async function api(path, options) {
   return response;
 }
 const json = (value) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
-const example = {
-  title: "Grade 12 STEM Assessment — Biology & Physics",
-  subject: "STEM Science", class_name: "Grade 12", date: "2026-11-29",
-  questions_per_page: 4,
-  instructions: "Fill one bubble completely in Section A. Write clearly in dark pen inside each Section B box.",
-  questions: [
-    { prompt: "Which organelle generates most ATP during aerobic cellular respiration?", choices: ["Golgi apparatus", "Mitochondrion", "Lysosome", "Ribosome"], answer: "B", points: 1 },
-    { prompt: "What is the SI unit of mechanical force?", choices: ["Watt", "Joule", "Newton", "Pascal"], answer: "C", points: 1 },
-    { prompt: "In aerobic respiration, which molecule serves as the final electron acceptor?", choices: ["Oxygen (O2)", "Carbon dioxide (CO2)", "Glucose", "Nitrogen (N2)"], answer: "A", points: 1 },
-    { prompt: "Which process describes net water diffusion across a selectively permeable membrane?", choices: ["Active transport", "Endocytosis", "Exocytosis", "Osmosis"], answer: "D", points: 1 },
-    { prompt: "Which photopigment absorbs light in human rod photoreceptor cells?", choices: ["Hemoglobin", "Rhodopsin", "Chlorophyll", "Melanin"], answer: "B", points: 1 },
-    { prompt: "What happens to cGMP levels when phosphodiesterase (PDE) is activated in a rod cell?", choices: ["cGMP is hydrolyzed and decreases", "cGMP doubles immediately", "cGMP converts into ATP", "cGMP remains unchanged"], answer: "A", points: 1 },
-    { prompt: "An animal cell placed in a hypertonic solution loses water and shrinks.", kind: "true_false", answer: "T", points: 1 },
-    { prompt: "Light absorption causes rod photoreceptor cells to depolarize.", kind: "true_false", answer: "F", points: 1 },
-  ],
-  written_questions: [
-    { kind: "short_answer", prompt: "Explain the role of mitochondria and oxygen in aerobic cellular respiration.", points: 4 },
-    { kind: "short_answer", prompt: "Define osmosis and explain what happens to an animal cell placed in a hypertonic solution.", points: 4 },
-    { kind: "essay", prompt: "Describe how light absorption by rhodopsin leads to hyperpolarization of a rod photoreceptor cell.", points: 5 },
-  ],
-};
-$("definition").value = JSON.stringify(example, null, 2);
-
+const readPaper = mountPaperEditor($("paper-editor"));
 function option(value, label) {
   const element = document.createElement("option");
   element.value = value; element.textContent = label;
@@ -170,7 +149,7 @@ action("update-key", async () => {
 });
 
 action("prepare", async () => {
-  const body = JSON.parse($("definition").value);
+  const body = readPaper();
   body.subject_ref = $("paper-subject").value.trim() || null;
   const due = $("paper-due").value;
   body.due_at = due ? new Date(due).toISOString() : null;
@@ -251,13 +230,4 @@ action("upload", async () => {
   await refreshAttempts();
 });
 $("paper-exam").addEventListener("change", () => { renderKey(); refreshAttempts().catch((error) => notice(error.message)); });
-$("definition-file").addEventListener("change", async () => {
-  const file = $("definition-file").files[0];
-  if (!file) return;
-  try {
-    if (file.size > 1024 * 1024) throw new Error("Exam definitions must be under 1 MiB.");
-    $("definition").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
-    notice("Definition loaded. Review it, then save a new exam.");
-  } catch (error) { notice(error.message); }
-});
 refresh().catch((error) => notice(error.message));

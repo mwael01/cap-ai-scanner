@@ -52,16 +52,8 @@ export function CalibrationHub({ endpoints }: CalibrationHubProps) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            Sensor Calibration &amp; AI Accuracy Hub
-          </h2>
-          <p className="text-xs text-slate-500">
-            Displays live measured telemetry when connected to the Raspberry Pi Edge Node and Heavy AI Microservice.
-          </p>
-        </div>
         <Button variant="outline" size="sm" onClick={() => void loadLiveMetrics()} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh Live Metrics
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh diagnostics
         </Button>
       </div>
 
@@ -69,9 +61,9 @@ export function CalibrationHub({ endpoints }: CalibrationHubProps) {
         {/* Edge Camera & Calibration */}
         <Card>
           <CardHeader>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-indigo-600" /> Edge Sensor &amp; Lens Calibration
+                <Activity className="h-4 w-4 text-indigo-600" /> Scanner and lens
               </CardTitle>
               {edgeHealth ? (
                 <Badge variant="success">
@@ -86,29 +78,24 @@ export function CalibrationHub({ endpoints }: CalibrationHubProps) {
             <CardDescription>
               {endpoints.edgeUrl
                 ? `Target: ${endpoints.edgeUrl}`
-                : 'Configure Edge URL in top-bar Connections to inspect live Pi calibration.'}
+                : 'Add the scanner URL in Connections.'}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3 text-xs">
+          <CardContent className="space-y-3 text-xs empty:hidden">
             {edgeHealth || edgeCalib ? (
               <pre className="max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-slate-100">
                 {JSON.stringify({ health: edgeHealth, calibration: edgeCalib }, null, 2)}
               </pre>
-            ) : (
-              <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-slate-500">
-                No live Pi Edge node connected. Physical lens distortion ($K, D$), Laplacian focus curve,
-                and 3×3 illumination uniformity are measured directly from the hardware rig.
-              </div>
-            )}
+            ) : null}
           </CardContent>
         </Card>
 
         {/* Heavy AI Accuracy & Confusion Matrices */}
         <Card>
           <CardHeader>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2">
-                <Cpu className="h-4 w-4 text-indigo-600" /> Heavy AI Model Evaluation (≥85% Target)
+                <Cpu className="h-4 w-4 text-indigo-600" /> Model evaluation
               </CardTitle>
               {backendMetrics ? (
                 <Badge variant="success">
@@ -123,21 +110,15 @@ export function CalibrationHub({ endpoints }: CalibrationHubProps) {
             <CardDescription>
               {endpoints.backendUrl
                 ? `Target: ${endpoints.backendUrl}/calibration/metrics`
-                : 'Configure Heavy AI Backend URL in Connections to load Colab/HF evaluation artifacts.'}
+                : 'Add an evaluation service in Connections.'}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3 text-xs">
+          <CardContent className="space-y-3 text-xs empty:hidden">
             {backendMetrics ? (
               <pre className="max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-slate-100">
                 {JSON.stringify(backendMetrics, null, 2)}
               </pre>
-            ) : (
-              <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-slate-500">
-                No Heavy AI Microservice connected. Held-out OMR, TrOCR, and DeBERTa-v3 evaluation
-                metrics (`omr_eval_metrics.json`, `trocr_eval_metrics.json`, `essay_eval_metrics.json`)
-                appear here once exported from Colab and served via `backend/`.
-              </div>
-            )}
+            ) : null}
           </CardContent>
         </Card>
       </div>

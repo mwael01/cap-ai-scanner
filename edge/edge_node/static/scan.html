@@ -11,35 +11,43 @@
     <a class="skip" href="#workspace">Skip to scanner</a>
     <header class="topbar">
       <a class="brand" href="/">CAP <span>AI SCANNER</span></a>
-      <span class="local">Raspberry Pi workspace</span>
-      <span id="sync-status" class="pill" role="status">Checking Supabase…</span>
+      <span class="local">Raspberry Pi</span>
+      <span id="sync-status" class="pill" role="status">Checking sync…</span>
     </header>
     <main id="workspace">
-      <div class="page-heading">
-        <div>
-          <h1>Scan exams</h1>
-          <p>Choose an exam, then feed its personalized pages one at a time.</p>
-        </div>
-      </div>
       <nav class="tabs" aria-label="Workspace">
         <a href="/" aria-current="page">Scanner</a>
-        <a href="/exam-papers">Exam papers &amp; PDFs</a>
-        <a href="/local-dashboard#roster">Students &amp; progress</a>
+        <a href="/exam-papers">Exam papers</a>
+        <a href="/local-dashboard#roster">Students</a>
         <a href="/diagnostics">Diagnostics</a>
       </nav>
+      <div class="page-heading"><h1>Scan exams</h1></div>
       <section class="lens-section" aria-labelledby="scan-heading">
         <div class="section-heading">
           <h2 id="scan-heading">Automatic capture</h2>
           <span id="paper-phase" class="pill">Connecting…</span>
         </div>
         <form id="scan-controls" class="toolbar auto-controls">
-          <label>Target exam<select id="target-exam" required>
+          <label>Exam<select id="target-exam" required>
             <option value="">Select a saved exam</option>
           </select></label>
           <button id="scan-toggle" class="primary" type="submit" disabled>Start scanning</button>
           <button id="preview-toggle" type="button" disabled>Show live preview</button>
         </form>
-        <p id="paper-guidance" role="status">Keep all four printed corner markers in view.</p>
+        <button id="written-settings" type="button">Automatic written grading</button>
+        <span id="ai-readiness" class="pill" role="status" hidden></span>
+        <dialog class="written-review" id="rubric-dialog">
+          <form id="rubric-form">
+            <h2>Automatic written grading</h2>
+            <p id="rubric-info"></p>
+            <p>The Pi sends written answer crops and references as pages arrive. Once the packet is complete, drafts sync to Submissions for teacher approval. Changes apply to future scans.</p>
+            <section id="rubric-fields"></section>
+            <button type="submit" class="primary">Save and enable</button>
+            <button type="button" id="rubric-disable">Disable</button>
+            <button type="button" id="rubric-close">Cancel</button>
+          </form>
+        </dialog>
+        <p id="paper-guidance" role="status">Feed one page at a time with all four corners visible.</p>
         <p id="scan-error" class="error" role="alert" hidden></p>
         <div id="camera-viewer" class="viewer camera-frame" hidden>
           <img id="preview" alt="Live scanner alignment preview" />
@@ -49,20 +57,20 @@
         <button id="rotate-preview" type="button" hidden>Rotate preview 90°</button>
       </section>
       <section class="lens-section" aria-labelledby="capture-heading">
-        <h2 id="capture-heading">Recent page scans</h2>
+        <h2 id="capture-heading">Recent scans</h2>
         <div class="table-scroll">
           <table>
-            <thead><tr><th scope="col">Captured</th><th scope="col">Status</th><th scope="col">Objective score</th><th scope="col">Local grading time</th><th scope="col">Images</th></tr></thead>
+            <thead><tr><th scope="col">Captured</th><th scope="col">Status</th><th scope="col">Objective score</th><th scope="col">Grading time</th><th scope="col">Images</th></tr></thead>
             <tbody id="scan-history"><tr><td colspan="5">Select an exam to see scans.</td></tr></tbody>
           </table>
         </div>
       </section>
       <section class="lens-section" aria-labelledby="scores-heading">
-        <h2 id="scores-heading">Saved student scores</h2>
-        <p class="caption">Grading time measures local answer scoring. Exam totals add the scoring time of each page.</p>
+        <h2 id="scores-heading">Student scores</h2>
+        <p class="caption">Grading time includes all pages scored on the scanner.</p>
         <div class="table-scroll">
           <table>
-            <thead><tr><th scope="col">Student</th><th scope="col">Local objective score</th><th scope="col">Grading</th><th scope="col">Local grading time</th><th scope="col">Supabase</th></tr></thead>
+            <thead><tr><th scope="col">Student</th><th scope="col">Grade</th><th scope="col">Grading</th><th scope="col">Grading time</th><th scope="col">Sync</th></tr></thead>
             <tbody id="student-scores"><tr><td colspan="5">Select an exam to see scores.</td></tr></tbody>
           </table>
         </div>

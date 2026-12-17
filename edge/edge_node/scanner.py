@@ -464,6 +464,8 @@ def install_scanner(
             app.state.store.resolve_exam(GradeRequest(exam_id=options.exam_id))
         try:
             scanner.configure(options)
+            if options.enabled and options.exam_id:
+                app.state.written.prepare(options.exam_id)
         except CameraError as exc:
             raise HTTPException(422, str(exc)) from exc
         return status()

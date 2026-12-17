@@ -52,7 +52,7 @@ it('exports a class in complete student packets and retains distinct downloads a
     .mockResolvedValueOnce({ storage_path: `papers/${examId}/batch-two.pdf`, pages: 3 });
   const onRefresh = vi.fn().mockResolvedValue(undefined);
   const { rerender } = render(<PaperWorkspace dataset={dataset} onRefresh={onRefresh} />);
-  await screen.findByText('Pi connected through cloud relay');
+  await screen.findByText('Scanner connected');
   fireEvent.click(screen.getByRole('button', { name: 'Select all students' }));
   expect(screen.getByText('17 selected · 51 pages across 2 PDFs')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Generate student PDFs' }));
@@ -70,6 +70,14 @@ it('exports a class in complete student packets and retains distinct downloads a
   const nextExam = { ...exam, id: 'b'.repeat(32), title: 'New hybrid assessment' };
   vi.mocked(requestScanner).mockResolvedValueOnce({ id: nextExam.id, cloud_synced: false });
   fireEvent.click(screen.getByText('Prepare a new paper from questions'));
+  fireEvent.change(screen.getByLabelText('Exam title'), { target: { value: 'New hybrid assessment' } });
+  fireEvent.click(screen.getByText('+ True or false'));
+  fireEvent.click(screen.getByText('+ Short answer'));
+  fireEvent.click(screen.getByText('+ Essay'));
+  screen.getAllByLabelText('Question').forEach((input, i) => {
+    fireEvent.change(input, { target: { value: 'Question ' + i } });
+  });
+  fireEvent.change(screen.getByLabelText('Correct answer'), { target: { value: 'T' } });
   fireEvent.click(screen.getByRole('button', { name: 'Prepare paper' }));
   await screen.findByText('Paper saved on the Pi. It will appear here once synchronized.');
   expect(requestScanner).toHaveBeenLastCalledWith(

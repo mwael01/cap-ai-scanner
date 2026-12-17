@@ -36,6 +36,7 @@ from edge_node.config import Settings
 from edge_node.dashboard import install_dashboard
 from edge_node.display import DisplayManager
 from edge_node.grading import AlignmentError, grade_sheet
+from edge_node.heavy import WrittenReference, score_written
 from edge_node.indicators import Indicators
 from edge_node.layout import (
     TEMPLATE_IDS,
@@ -55,6 +56,7 @@ from edge_node.student_api import router as student_router
 from edge_node.student_models import StudentConflict, StudentError, StudentNotFound
 from edge_node.sync_api import sync_router
 from edge_node.sync_worker import SyncWorker
+from edge_node.written_worker import WrittenWorker
 
 
 def system_telemetry() -> dict[str, object]:
@@ -113,11 +115,15 @@ def create_app(
         )
         scanner.start()
         app.state.sync_worker.start()
+        app.state.written.start()
+        if scanner.options.enabled and scanner.options.exam_id:
+            app.state.written.prepare(scanner.options.exam_id)
         app.state.cloud_bridge.start()
         try:
             yield
         finally:
             app.state.cloud_bridge.close()
+            app.state.written.close()
             app.state.sync_worker.close()
             scanner.close()
             if isinstance(camera, UsbCamera):
@@ -137,6 +143,8 @@ def create_app(
     app.state.last_capture = None
     app.state.store = LocalStore(settings.local_db_path, settings.local_min_free_mb)
     app.state.sync_worker = SyncWorker(app.state.store, settings)
+    app.state.written = WrittenWorker(app.state.store, settings, app.state.sync_worker)
+    app.state.written.routes(app)
     app.state.cloud_bridge = CloudBridge(
         app.state.store, settings, app.state.sync_worker
     )
@@ -312,6 +320,8 @@ def create_app(
                 if grading_request.student_ref:
                     app.state.store.student(grading_request.student_ref, active=True)
                 app.state.store.require_capacity()
+                if template.packet and template.crops:
+                    app.state.written.prepare(exam["id"])
             if not preview:
                 app.state.indicators.show("checking", capture_id)
                 app.state.display.show_capturing()
@@ -444,6 +454,9 @@ def create_app(
                         inspection,
                         calibration,
                         expected_exam_id=exam["id"],
+                        on_crops=app.state.written.prefetch
+                        if template.packet and not grading_request.student_ref
+                        else None,
                     )
                     identity = app.state.store.resolve_identity(
                         graded.identity, grading_request.student_ref
@@ -475,9 +488,12 @@ def create_app(
                         report = app.state.store.save_paper_page(
                             report, graded.images, exam
                         )
+                        if template.crops:
+                            app.state.written.page_saved(report)
                     else:
                         app.state.store.save(report, graded.images, exam)
                     app.state.sync_worker.request_sync()
+                    app.state.written.wake.set()
                     persistence_ms = round(
                         (perf_counter() - persistence_started) * 1000, 2
                     )
@@ -784,6 +800,15 @@ def create_app(
             ),
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/submissions/local/{submission_id}/written/{question_id}")
+    def written_draft(
+        submission_id: str, question_id: str, reference: WrittenReference
+    ) -> JSONResponse:
+        draft = score_written(
+            app.state.store, settings, submission_id, question_id, reference
+        )
+        return JSONResponse(draft, headers={"Cache-Control": "no-store"})
 
     @app.get("/submissions/local/{submission_id}")
     def submission(submission_id: str) -> JSONResponse:

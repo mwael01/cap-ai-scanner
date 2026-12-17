@@ -48,6 +48,13 @@ def scripts() -> FileResponse:
     )
 
 
+@paper_router.get("/assets/paper-editor.js")
+def paper_editor() -> FileResponse:
+    return FileResponse(
+        Path(__file__).parent / "static" / "paper-editor.js", headers=HEADERS
+    )
+
+
 @paper_router.post("/papers/local", status_code=201)
 def create_paper(request: Request, body: PaperCreate) -> dict:
     template, key = paper_template(body)

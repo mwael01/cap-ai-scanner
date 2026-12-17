@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { getStoragePublicUrl, supabase } from '@/lib/supabase';
 import {
@@ -12,43 +12,7 @@ import {
 } from '@/lib/scanner';
 import type { DashboardDataset } from '@/types/domain';
 
-const EXAMPLE = JSON.stringify(
-  {
-    title: 'Physics practice',
-    subject: 'Physics',
-    class_name: 'Grade 12',
-    date: '',
-    questions_per_page: 4,
-    questions: [
-      {
-        prompt: 'What is the SI unit of force?',
-        choices: ['Newton', 'Joule', 'Watt', 'Pascal'],
-        answer: 'A',
-        points: 1,
-      },
-      {
-        prompt: 'Acceleration is the rate of change of velocity.',
-        kind: 'true_false',
-        answer: 'T',
-        points: 1,
-      },
-    ],
-    written_questions: [
-      {
-        kind: 'short_answer',
-        prompt: 'A 2 kg object accelerates at 3 m/s². Calculate the net force and show your work.',
-        points: 4,
-      },
-      {
-        kind: 'essay',
-        prompt: 'Explain how mass and net force affect acceleration. Use an example to support your answer.',
-        points: 5,
-      },
-    ],
-  },
-  null,
-  2,
-);
+import { mountPaperEditor } from './paper-editor';
 
 type SavedPdf = { path: string; pages?: number; students?: number };
 
@@ -63,7 +27,11 @@ export function PaperWorkspace({
   const [statusError, setStatusError] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [definition, setDefinition] = useState(EXAMPLE);
+  const editor = useRef<HTMLDivElement>(null);
+  const readPaper = useRef<ReturnType<typeof mountPaperEditor> | null>(null);
+  useEffect(() => {
+    if (editor.current) readPaper.current = mountPaperEditor(editor.current);
+  }, []);
   const [examId, setExamId] = useState<string | null>(null);
   const [students, setStudents] = useState<string[]>([]);
   const [file, setFile] = useState<File | null>(null);
@@ -187,12 +155,11 @@ export function PaperWorkspace({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>Personalized exam papers</CardTitle>
           <Badge variant={online ? 'success' : 'warning'}>
-            {online ? 'Pi connected through cloud relay' : 'Pi offline / status stale'}
+            {online ? 'Scanner connected' : 'Scanner unavailable'}
           </Badge>
         </div>
         <CardDescription>
-          Prepare multi-page exams, download student PDFs, and submit JPEG scans. The Pi processes
-          requests through Supabase; no local address is required.
+          Prepare papers, download student PDFs or upload scanned pages.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -295,40 +262,21 @@ export function PaperWorkspace({
           <summary className="cursor-pointer text-sm font-medium">
             Prepare a new paper from questions
           </summary>
-          <p className="my-2 text-xs text-slate-600">
-            Edit the sample definition or import a JSON file. Use four choices for MCQ, or kind
-            “true_false”. Up to four objective questions fit on each page. Add optional
-            “written_questions” with kind “short_answer” or “essay” for lined response pages.
-          </p>
-          <Input
-            aria-label="Import paper definition"
-            type="file"
-            accept=".json,application/json"
-            onChange={async (event) => {
-              const selected = event.target.files?.[0];
-              if (!selected) return;
-              setError(null);
-              try {
-                if (selected.size > 1024 * 1024) throw new Error('Exam definitions must be under 1 MiB.');
-                setDefinition(JSON.stringify(JSON.parse(await selected.text()), null, 2));
-              } catch (err) {
-                setError(err instanceof Error ? err.message : 'Could not load exam definition');
-              }
-            }}
-          />
-          <Textarea
-            aria-label="Paper definition"
-            className="my-2 min-h-64 font-mono text-xs"
-            value={definition}
-            onChange={(event) => setDefinition(event.target.value)}
-          />
+          <div ref={editor} />
+          <div className="mb-3 grid gap-2 sm:grid-cols-2">
+          <label>Subject<Select aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)}>
+            <option value="">No subject</option>
+            {dataset.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select></label>
+          <label>Due date<Input aria-label="Due date" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} /></label>
+          </div>
           <Button
             disabled={busy || !online}
             onClick={() =>
               void action(async () => {
                 const paper = await requestScanner<{ id: string; cloud_synced: boolean }>(
                   'prepare_paper',
-                  { ...JSON.parse(definition), subject_ref: subject || null,
+                  { ...readPaper.current!(), subject_ref: subject || null,
                     due_at: dueAt ? new Date(dueAt).toISOString() : null },
                   undefined,
                   setLastJob,
@@ -345,11 +293,6 @@ export function PaperWorkspace({
           >
             Prepare paper
           </Button>
-          <Select aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)}>
-            <option value="">No subject</option>
-            {dataset.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
-          <Input aria-label="Due date" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
         </details>
         {currentPaper && (
           <details>

@@ -23,6 +23,24 @@ from app.ml.line_segmenter import segment_lines
 from app.ml.ocr import HandwritingOCR
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_parallel_draft_keeps_line_order_and_recovers_missing_lines(
+    monkeypatch: pytest.MonkeyPatch, failed: bool
+) -> None:
+    ocr = HandwritingOCR(model_id="test", model_dir=Path("."), mock_mode=True)
+    lines = [np.full((2, 2), i, dtype=np.uint8) for i in range(5)]
+
+    def decode(line: np.ndarray) -> tuple[str, float]:
+        return str(line[0, 0]), 0.9
+
+    def remote(tail: list[np.ndarray]) -> list[tuple[str, float]]:
+        return [] if failed else list(map(decode, tail))
+
+    monkeypatch.setattr(ocr, "_greedy_decode_onnx", decode)
+    ocr.parallel_decode = remote
+    assert ocr._draft_lines(lines) == list(map(decode, lines))
+
+
 @pytest.mark.parametrize("eos", [2, [2]])
 def test_ocr_loads_exported_decoder_tokens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eos: int | list[int]
@@ -35,7 +53,9 @@ def test_ocr_loads_exported_decoder_tokens(
     monkeypatch.setitem(
         sys.modules,
         "onnxruntime",
-        SimpleNamespace(InferenceSession=lambda *a, **k: object()),
+        SimpleNamespace(
+            InferenceSession=lambda *a, **k: object(), SessionOptions=SimpleNamespace
+        ),
     )
     monkeypatch.setitem(
         sys.modules,
