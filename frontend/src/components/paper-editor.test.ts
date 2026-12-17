@@ -10,12 +10,13 @@ it('round trips imported questions, choices, answers and layout settings', () =>
       { kind: 'mcq', prompt: 'Select one', choices: ['A', 'B', 'C', 'D'], points: 2, answer: 'C' },
       { kind: 'true_false', prompt: 'Check the statement', choices: ['Yes', 'No'], points: 1, answer: 'F' },
     ],
-    written_questions: [{ kind: 'essay', prompt: 'Explain', points: 3 }],
+    total_grade: 25,
+    written_questions: [{ kind: 'essay', prompt: 'Explain', points: 3, model_answer:'A complete explanation' }],
   };
   host.querySelector<HTMLTextAreaElement>('[aria-label="Paper definition"]')!.value = JSON.stringify(paper);
   host.querySelector<HTMLButtonElement>('[data-apply]')!.click();
   expect(read()).toEqual(paper);
-  host.querySelector<HTMLButtonElement>('fieldset button')!.click();
+  host.querySelector<HTMLButtonElement>('fieldset [data-remove]')!.click();
   expect(read().questions).toEqual(paper.questions.slice(1));
 });
 

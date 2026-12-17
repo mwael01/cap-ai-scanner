@@ -56,8 +56,8 @@ def grading() -> None:
                     "misconceptions",
                 )
             },
-            keyword_weight=0.7,
-            semantic_weight=0.3,
+            keyword_weight=0.0,
+            semantic_weight=1.0,
         )
         for q in rules["written_questions"]
     }

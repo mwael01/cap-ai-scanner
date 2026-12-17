@@ -77,6 +77,11 @@ class PaperStore:
             now = utc_now()
             updated = {**exam, "id": uuid4().hex, "answer_key": key, "created_at": now}
             self._insert_exam(db, updated)
+            db.execute(
+                "INSERT INTO local_rubrics(id,refs_json) "
+                "SELECT ?,refs FROM enabled_rubrics WHERE exam_id=?",
+                (updated["id"], exam["id"]),
+            )
             rows = db.execute(
                 "SELECT s.id FROM local_submissions s "
                 "JOIN local_exams e ON e.id=s.exam_id "

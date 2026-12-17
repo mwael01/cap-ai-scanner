@@ -29,8 +29,8 @@ class Settings(BaseSettings):
     grader_model_dir: Path = BACKEND_ROOT / "app" / "ml" / "assets" / "grader-onnx"
     metrics_dir: Path = BACKEND_ROOT / "app" / "ml" / "assets"
 
-    semantic_weight: float = Field(default=0.60, ge=0.0, le=1.0)
-    keyword_weight: float = Field(default=0.40, ge=0.0, le=1.0)
+    semantic_weight: float = Field(default=1.0, ge=0.0, le=1.0)
+    keyword_weight: float = Field(default=0.0, ge=0.0, le=1.0)
     contradiction_penalty: float = Field(default=0.25, ge=0.0, le=1.0)
     fuzzy_keyword_threshold: int = Field(default=85, ge=50, le=100)
     ocr_confidence_threshold: float = Field(default=0.70, ge=0.0, le=1.0)

@@ -119,10 +119,11 @@ def render_paper(
     section_y = min(588, first_card_top - 46)
 
     # Top academic header band (safely centered between top ArUco markers 0 and 1).
+    total_points = sum(q.points for q in [*template.questions, *template.crops])
     draw.rectangle((232, 76, 1422, 84), fill=25)
     draw_text(
         draw,
-        "CAP-AI SCANNER  ·  OFFICIAL ASSESSMENT SHEET",
+        f"CAP-AI SCANNER  ·  OFFICIAL ASSESSMENT SHEET  ·  {total_points:g} POINTS",
         232,
         92,
         1190,

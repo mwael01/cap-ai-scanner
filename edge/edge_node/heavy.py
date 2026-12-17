@@ -1,29 +1,22 @@
 """Submit only teacher-selected written crops for draft scoring."""
 
 import base64
+import time
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
 
 from edge_node.config import Settings
 from edge_node.local_store import LocalStore
+from edge_node.paper_models import WrittenReference as WrittenReference
 
 
 def inference_routes(settings: Settings) -> tuple[str, ...]:
     if settings.heavy_api_url.rstrip("/") == "https://cap-bio-inference.vercel.app":
         return ("", "/ocr1", "/ocr2")
     return ("",)
-
-
-class WrittenReference(BaseModel):
-    model_answer: str = Field(min_length=1, max_length=4000)
-    required_keywords: list[str] = Field(default_factory=list, max_length=40)
-    synonyms: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
-    misconceptions: list[str] = Field(default_factory=list, max_length=20)
-    semantic_weight: float = Field(default=0.6, ge=0, le=1)
-    keyword_weight: float = Field(default=0.4, ge=0, le=1)
 
 
 def score_written(
@@ -86,14 +79,21 @@ def score_batch(
 
     def submit(items: list[dict], route: str = "") -> dict:
         post = client.post if client is not None else httpx.post
-        response = post(
-            settings.heavy_api_url.rstrip("/") + route + "/score-heavy",
-            json={"finalize": False, "rubrics": items},
-            headers={
-                "Authorization": "Bearer " + settings.heavy_api_key.get_secret_value()
-            },
-            timeout=130,
-        )
+        for attempt in range(2):
+            try:
+                response = post(
+                    settings.heavy_api_url.rstrip("/") + route + "/score-heavy",
+                    json={"finalize": False, "rubrics": items},
+                    headers={
+                        "Authorization": "Bearer "
+                        + settings.heavy_api_key.get_secret_value()
+                    },
+                    timeout=httpx.Timeout(35 if fast_draft else 130, connect=2.0),
+                )
+                break
+            except (httpx.ConnectTimeout, httpx.ConnectError):
+                if attempt:
+                    raise
         response.raise_for_status()
         result = response.json()
         if (
@@ -105,9 +105,18 @@ def score_batch(
             raise ValueError("Invalid draft")
         return result
 
+    def timed(result: dict) -> dict:
+        # Parallel requests overlap. Count each batch once, including transport.
+        duration = round((time.perf_counter() - started) * 1000, 2)
+        batch = uuid4().hex
+        for answer in result["questions"]:
+            answer.update(ai_batch_id=batch, ai_batch_ms=duration)
+        return result
+
+    started = time.perf_counter()
     try:
         if client is None or len(rubrics) <= 1:
-            return submit(rubrics)
+            return timed(submit(rubrics))
         # Bound simultaneous requests and preserve the original question order.
         with ThreadPoolExecutor(max_workers=3) as pool:
             routes = inference_routes(settings)
@@ -116,11 +125,13 @@ def score_batch(
                 ([r] for r in rubrics),
                 (routes[i % len(routes)] for i in range(len(rubrics))),
             )
-            return {
-                "questions": [r["questions"][0] for r in results],
-                "persisted": False,
-                "grading_status": "needs_review",
-            }
+            return timed(
+                {
+                    "questions": [r["questions"][0] for r in results],
+                    "persisted": False,
+                    "grading_status": "needs_review",
+                }
+            )
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
         raise HTTPException(
             503, "AI unavailable. The scan is unchanged. Retry later."

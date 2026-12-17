@@ -42,6 +42,8 @@ async function prepareWritten() {
   const path = "/exams/local/" + encodeURIComponent(target) + "/written/prepare";
   const {state} = await request(path, {}).catch(() => ({state: "unavailable"}));
   if (target !== exam.value) return;
+  $("written-settings").textContent = state === "idle" || state === "unavailable"
+    ? "Automatic written grading" : "Automatic written grading · Enabled";
   label.hidden = state === "idle";
   label.textContent = {loading: "AI warming up", ready: "AI ready",
     unavailable: "AI warm-up failed · Scans will be saved"}[state] || "";
@@ -97,7 +99,18 @@ function writtenReview(item) {
   }
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "Grading written answers";
+  button.textContent = item.ai_attempts == null ? (item.has_rubric ? "Grade saved answers" : "Set model answers") :
+    item.ai_attempts ? "Retrying AI grading" : "AI grading in progress";
+  if (item.ai_attempts == null) {
+    button.onclick = async () => {
+      if (!item.has_rubric) return $("written-settings").click();
+      try {
+        await request("/submissions/local/" + encodeURIComponent(item.id) + "/queue-written", {});
+        await showScores();
+      } catch (error) { showError(error.message); }
+    };
+    return button;
+  }
   button.onclick = async () => {
     const path = "/submissions/local/" + encodeURIComponent(item.id);
     const dialog = document.createElement("dialog");
@@ -175,6 +188,21 @@ function gradingTime(ms) {
   return `${(ms / 1000).toFixed(3)} s`;
 }
 
+function timing(item) {
+  if (Number.isFinite(item.ai_ms)) {
+    const first = "AI " + gradingTime(item.ai_ms);
+    return Number.isFinite(item.refinement_ms)
+      ? first + " · Recheck " + gradingTime(item.refinement_ms) : first;
+  }
+  if (Number.isFinite(item.ai_inference_ms)) {
+    const first = "AI ≥ " + gradingTime(item.ai_inference_ms);
+    return Number.isFinite(item.recheck_inference_ms)
+      ? first + " · Recheck ≥ " + gradingTime(item.recheck_inference_ms) : first;
+  }
+  if (item.grading_status === "pending_heavy_ai" || item.grading_note?.startsWith("AI")) return "—";
+  return Number.isFinite(item.grading_ms) ? "OMR " + gradingTime(item.grading_ms) : "—";
+}
+
 function evidence(job) {
   const links = document.createElement("span");
   for (const [label, url] of [["Annotated", job.annotated_url], ["Original", job.raw_url], ["Report", job.report_url]]) {
@@ -195,7 +223,7 @@ function showCaptures() {
     new Date(job.created_at).toLocaleTimeString(),
     [job.grading_note || job.state, job.detail].filter(Boolean).join(" · "),
     job.score_max ? `${job.score}/${job.score_max}` : "—",
-    gradingTime(job.grading_ms),
+    timing(job),
     evidence(job),
   ]), exam.value ? "Waiting for the first page." : "Select an exam to see scans.");
 }
@@ -228,7 +256,7 @@ async function showScores() {
     item.grading_status === "pending_heavy_ai" ? "Grading…"
       : `${item.earned_points ?? item.objective_score}/${item.max_points ?? item.objective_max_score}`,
     writtenReview(item),
-    gradingTime(item.grading_ms),
+    timing(item),
     item.sync_status === "synced" ? "Synced" : "Queued",
   ]);
   fillRows("student-scores", [...pending, ...completed],
@@ -355,7 +383,10 @@ async function initialize() {
       if (exam.selectedIndex < 0) exam.selectedIndex = 0;
       showScores().catch((error) => showError(error.message));
     }
-    if (next.version !== status.version) showStatus(next);
+    // Grading can finish while the camera remains still.
+    const changed = JSON.stringify(next.queue.jobs) !== JSON.stringify(status.queue.jobs);
+    if (next.version !== status.version || changed) showStatus(next);
+    if (changed) showScores().catch((error) => showError(error.message));
   };
   const refresh = () => refreshSavedScores().catch((error) => showError(error.message));
   timer = setInterval(refresh, 4000);
@@ -394,11 +425,34 @@ $("written-settings").onclick = async () => {
       const rubric = data.references[q.id];
       if (rubric?.required_keywords?.length) {
         const info = document.createElement("small");
-        info.textContent = Math.round(rubric.keyword_weight * 100) + "% concept coverage · "
+        info.textContent = "Graded against the model answer. Feedback terms include "
           + rubric.required_keywords.join(", ");
         label.append(info);
       }
       fields.append(label);
+      const box = document.createElement("div");
+      box.innerHTML = '<strong>Grading criteria</strong><p>Optional. Half the score comes from your model answer and half from the weighted ideas.</p><div></div><button type="button">+ Add criterion</button>';
+      const rules = box.querySelector("div");
+      const add = box.querySelector("button");
+      const insert = (description = "", weight = 1) => {
+        if (rules.children.length >= 10) return;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:8px 0";
+        row.innerHTML = '<label style="flex:1">Expected idea<input style="width:100%" required maxlength="400"></label><label>Weight<input style="width:70px" type="number" step="any" min="0.01" max="100" required></label><button type="button">Remove</button>';
+        const [idea, points] = row.querySelectorAll("input");
+        idea.value = description;
+        points.value = weight;
+        row.querySelector("button").onclick = () => { row.remove(); add.disabled = false; };
+        rules.append(row);
+        add.disabled = rules.children.length >= 10;
+      };
+      for (const criterion of rubric?.criteria ?? []) insert(criterion.description, criterion.weight);
+      add.onclick = () => insert();
+      input.criteria = () => Array.from(rules.children, row => {
+        const [idea, weight] = row.querySelectorAll("input");
+        return {description: idea.value.trim(), weight: Number(weight.value)};
+      });
+      fields.append(box);
     }
     const save = async (refs) => {
       try {
@@ -413,7 +467,7 @@ $("written-settings").onclick = async () => {
     $("rubric-form").onsubmit = (e) => {
       e.preventDefault();
       save(Object.fromEntries(Array.from(new FormData(e.target), ([id, value]) =>
-        [id, { ...data.references[id], model_answer: value.trim() }])));
+        [id, { ...data.references[id], model_answer: value.trim(), criteria: e.target.elements.namedItem(id).criteria() }])));
     };
     $("rubric-close").onclick = () => dialog.close();
     $("rubric-disable").onclick = () => save({});

@@ -195,6 +195,70 @@ def test_grader_fuzzy_ocr_typo_and_negation() -> None:
     assert neg.awarded_points < good.awarded_points
 
 
+def test_model_answer_drives_marks_even_when_terms_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grader = SemanticRubricGrader(model_id="test", model_dir=Path("."), mock_mode=True)
+    target = "Water moves out of the cell through a membrane."
+    rubric = RubricSpec(
+        question_id="q",
+        max_points=3.33,
+        model_answer=target,
+        required_keywords=["water", "cell", "membrane"],
+        synonyms={},
+    )
+    paraphrase = "Fluid escapes across the outer barrier."
+    monkeypatch.setattr(
+        grader,
+        "_semantic_similarity",
+        lambda text, ref: 0.94 if ref == target and text == paraphrase else 0.3,
+    )
+    assert grader.grade(paraphrase, rubric).awarded_points == 3.33
+    assert grader.grade("water cell membrane", rubric).awarded_points <= 0.84
+    assert (
+        grader.grade(
+            "Water moves into the cell through a membrane.", rubric
+        ).awarded_points
+        < 1
+    )
+    assert (
+        grader.grade(
+            "Water never moves out of the cell through a membrane.", rubric
+        ).awarded_points
+        == 0
+    )
+
+
+def test_criteria_weights_change_partial_credit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grader = SemanticRubricGrader(model_id="test", model_dir=Path("."), mock_mode=True)
+    monkeypatch.setattr(
+        grader,
+        "_semantic_similarity",
+        lambda text, ref: {"Both statements": 0.49, "First idea": 1, "Second idea": 0}[
+            ref
+        ],
+    )
+
+    def score(first: int, second: int):
+        return grader.grade(
+            "Only the first explanation",
+            RubricSpec(
+                question_id="q1",
+                max_points=8,
+                model_answer="Both statements",
+                required_keywords=[],
+                synonyms={},
+                criteria=[("First idea", first), ("Second idea", second)],
+            ),
+        )
+
+    assert score(3, 1).awarded_points == 5
+    assert score(1, 3).awarded_points == 3
+    assert len(score(1, 1).criterion_scores) == 2
+
+
 def test_inline_score_heavy_and_health() -> None:
     settings = Settings(mock_models=True)
     app = create_app(settings)
@@ -212,6 +276,9 @@ def test_inline_score_heavy_and_health() -> None:
                         "question_id": "q13",
                         "max_points": 5.0,
                         "model_answer": "Hyperpolarization closes calcium channels.",
+                        "criteria": [
+                            {"description": "Calcium channels close", "weight": 2}
+                        ],
                         "required_keywords": ["hyperpolarization", "calcium"],
                         "image_base64": crop_b64,
                         "mock_ocr_text": (
@@ -224,6 +291,7 @@ def test_inline_score_heavy_and_health() -> None:
         assert res.status_code == 200
         body = res.json()
         assert body["persisted"] is False
+        assert body["questions"][0]["criterion_scores"][0]["weight"] == 2
         assert body["earned_points"] >= 4.0
         assert body["ocr_ms"] >= 0.0
         assert body["grading_ms"] >= 0.0

@@ -29,9 +29,10 @@ class RubricSpec:
     required_keywords: list[str]
     synonyms: dict[str, list[str]]
     misconceptions: list[str] = field(default_factory=list)
-    semantic_weight: float = 0.60
-    keyword_weight: float = 0.40
+    semantic_weight: float = 1.0
+    keyword_weight: float = 0.0
     contradiction_penalty: float = 0.25
+    criteria: list[tuple[str, float]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class GraderResult:
     feedback: str
     grading_ms: float
     backend: str
+    criterion_scores: list[dict] = field(default_factory=list)
 
 
 class SemanticRubricGrader:
@@ -156,6 +158,7 @@ class SemanticRubricGrader:
             return 0.0
         shared = t_ref & t_stu
         remaining = t_stu - shared
+        replacements = {}
         for ref_tok in sorted(t_ref - shared):
             best = max(
                 ((fuzz.ratio(ref_tok, tok), tok) for tok in remaining),
@@ -163,8 +166,10 @@ class SemanticRubricGrader:
             )
             if best[0] >= self.fuzzy_threshold and remaining:
                 remaining.remove(best[1])
+                replacements[best[1]] = ref_tok
         cosine = (len(t_stu) - len(remaining)) / (len(t_stu) * len(t_ref)) ** 0.5
-        token_set = fuzz.token_set_ratio(student_text.lower(), model_answer.lower())
+        normalized = " ".join(replacements.get(t, t) for t in _tokenize(student_text))
+        token_set = fuzz.token_set_ratio(normalized, " ".join(_tokenize(model_answer)))
         return float(np.clip(0.55 * cosine + 0.45 * (token_set / 100.0), 0.0, 1.0))
 
     @staticmethod
@@ -206,7 +211,27 @@ class SemanticRubricGrader:
                 backend=self._backend,
             )
 
+        # Compare whole answers, preserving word order and negation. Expand
+        # abbreviations only when a teacher has defined their meaning.
+        expanded = clean_text
+        for term, aliases in rubric.synonyms.items():
+            for alias in aliases:
+                if (
+                    alias
+                    and (alias.isupper() or any(ch.isdigit() for ch in alias))
+                    and not re.search(
+                        r"\b" + re.escape(alias) + r"\b", rubric.model_answer, re.I
+                    )
+                ):
+                    expanded = re.sub(
+                        r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                        lambda _, replacement=term: replacement,
+                        expanded,
+                        flags=re.I,
+                    )
         sim = self._semantic_similarity(clean_text, rubric.model_answer)
+        if expanded != clean_text:
+            sim = max(sim, self._semantic_similarity(expanded, rubric.model_answer))
         lowered = clean_text.lower()
 
         matched_concepts: list[str] = []
@@ -241,45 +266,138 @@ class SemanticRubricGrader:
             w_kw = 0.0
 
         weight_sum = max(w_sem + w_kw, 1e-6)
-        raw_ratio = (w_sem * sim + w_kw * kw_cov) / weight_sum
+        # The biology encoder gives related but incomplete sentences a nonzero
+        # cosine. Scale its development-set range before converting to points.
+        alignment = float(np.clip((sim - 0.10) / 0.78, 0, 1))
+        raw_ratio = (w_sem * alignment + w_kw * kw_cov) / weight_sum
+        criterion_scores = []
+        if rubric.criteria:
+            # Compare expected statements to the whole response and individual
+            # sentences, so unrelated sentences don't dilute a covered idea.
+            parts = [clean_text, *re.split(r"(?<=[.!?;])\s+", clean_text)[:8]]
+            parts = list(dict.fromkeys(parts))
+            vectors = [self._embed(p) for p in parts] if not self.mock_mode else []
+            weighted = 0.0
+            for description, weight in rubric.criteria:
+                if vectors:
+                    target = self._embed(description)
+                    similarity = max(float(np.dot(v, target)) for v in vectors)
+                else:
+                    similarity = max(
+                        self._semantic_similarity(p, description) for p in parts
+                    )
+                coverage = float(np.clip((similarity - 0.10) / 0.78, 0, 1))
+                weighted += weight * coverage
+                criterion_scores.append(
+                    dict(
+                        description=description,
+                        weight=weight,
+                        coverage=round(coverage, 4),
+                    )
+                )
+            raw_ratio = 0.5 * (
+                raw_ratio + weighted / sum(w for _, w in rubric.criteria)
+            )
+        student = _tokenize(clean_text)
+        reference = _tokenize(rubric.model_answer)
+        exact = clean_text.casefold() == rubric.model_answer.strip().casefold()
+        # Similarity alone can be high for a negated copy of the model answer.
+        opposite = bool(set(student) & NEGATION_TOKENS) != bool(
+            set(reference) & NEGATION_TOKENS
+        ) and [w for w in student if w not in NEGATION_TOKENS] == [
+            w for w in reference if w not in NEGATION_TOKENS
+        ]
+        vocabulary = {
+            token
+            for kw in rubric.required_keywords
+            for phrase in (kw, *rubric.synonyms.get(kw, []))
+            for token in _tokenize(phrase)
+        }
+        fragments = (
+            not exact
+            and len(reference) >= 8
+            and (
+                (
+                    bool(vocabulary)
+                    and set(student) <= vocabulary | {"and", "the", "a", "an"}
+                )
+                or (
+                    len(student) <= 5
+                    and len(student) * 3 < len(reference)
+                    and sim < 0.60
+                )
+                or (
+                    clean_text.count(",") >= 2
+                    and all(len(_tokenize(part)) <= 2 for part in clean_text.split(","))
+                )
+            )
+        )
+        if fragments:
+            raw_ratio = min(0.25, raw_ratio)
         matched_misconceptions = [
             phrase
             for phrase in rubric.misconceptions
-            if re.search(r"\b" + re.escape(phrase.lower()) + r"\b", lowered)
+            if (
+                re.search(r"\b" + re.escape(phrase.lower()) + r"\b", lowered)
+                or (
+                    " in " in phrase.lower()
+                    and re.search(
+                        r"\bin "
+                        + re.escape(phrase.lower().split(" in ", 1)[1])
+                        + r"\b[^.!?]{0,40}\b"
+                        + re.escape(phrase.lower().split(" in ", 1)[0])
+                        + r"\b",
+                        lowered,
+                    )
+                )
+            )
             and not self._has_negation_near(lowered, phrase)
         ]
         penalty = 0.0
-        if negated_count and rubric.required_keywords:
-            penalty += rubric.contradiction_penalty * (
-                negated_count / len(rubric.required_keywords)
-            )
-        if matched_misconceptions:
-            penalty += rubric.contradiction_penalty * len(matched_misconceptions)
+        if opposite:
+            penalty = raw_ratio
+        elif negated_count or ("never" in student and "never" not in reference):
+            penalty += rubric.contradiction_penalty
+        if matched_misconceptions and not opposite:
+            penalty += 2 * rubric.contradiction_penalty * len(matched_misconceptions)
+        if exact:
+            raw_ratio, penalty = 1.0, 0.0
+            matched_misconceptions = []
+            negated_count = 0
         final_ratio = float(np.clip(raw_ratio - penalty, 0.0, 1.0))
         # Round to nearest 0.25 point for clean teacher-facing grading.
-        awarded = round((final_ratio * rubric.max_points) * 4.0) / 4.0
+        awarded = (
+            rubric.max_points
+            if final_ratio >= 1
+            else round(final_ratio * rubric.max_points, 2)
+            if rubric.max_points % 0.25
+            else round((final_ratio * rubric.max_points) * 4.0) / 4.0
+        )
         awarded = min(rubric.max_points, max(0.0, awarded))
 
-        feedback_parts: list[str] = []
-        if matched_concepts:
-            feedback_parts.append(
-                f"Demonstrated key concepts: {', '.join(matched_concepts)}."
+        feedback_parts = [
+            f"Model answer similarity {sim:.0%}. "
+            f"Score {awarded:g}/{rubric.max_points:g}."
+        ]
+        if criterion_scores and not exact:
+            feedback_parts.extend(
+                f"{c['description']} ({c['coverage']:.0%} alignment, "
+                f"weight {c['weight']:g})."
+                for c in criterion_scores
             )
-        if missing_concepts:
+        if fragments:
+            feedback_parts.append("Explain how the terms relate to each other.")
+        elif missing_concepts and not exact and final_ratio < 0.85:
             feedback_parts.append(
-                f"To earn full credit, address: {', '.join(missing_concepts)}."
+                f"Check your explanation of {', '.join(missing_concepts)}."
             )
         if matched_misconceptions:
             feedback_parts.append(
                 f"Misconception detected: {', '.join(matched_misconceptions)}."
             )
-        elif negated_count:
+        elif penalty:
             feedback_parts.append(
                 "Check for contradicted or negated scientific statements."
-            )
-        if not feedback_parts:
-            feedback_parts.append(
-                f"Scored {awarded:g}/{rubric.max_points:g} based on semantic alignment."
             )
 
         elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -288,6 +406,7 @@ class SemanticRubricGrader:
             awarded_points=awarded,
             max_points=rubric.max_points,
             semantic_similarity=round(sim, 4),
+            criterion_scores=criterion_scores,
             keyword_coverage=round(kw_cov, 4),
             contradiction_penalty=round(penalty, 4),
             matched_concepts=matched_concepts,

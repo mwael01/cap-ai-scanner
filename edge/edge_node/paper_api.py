@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
+from edge_node.heavy import WrittenReference
 from edge_node.layout import CreateExamRequest, Template
 from edge_node.paper_models import (
     PaperCreate,
@@ -69,7 +70,16 @@ def create_paper(request: Request, body: PaperCreate) -> dict:
         subject_ref=body.subject_ref,
         due_at=body.due_at,
     )
-    return request.app.state.store.create_exam(template, key, body.title, options)
+    refs = {
+        crop.id: WrittenReference(
+            model_answer=q.model_answer.strip(), criteria=q.criteria
+        ).model_dump()
+        for crop, q in zip(template.crops, body.written_questions, strict=True)
+        if q.model_answer
+    }
+    return request.app.state.store.create_exam(
+        template, key, body.title, options, written_refs=refs
+    )
 
 
 @paper_router.post("/papers/local/{exam_id}/answer-key", status_code=201)

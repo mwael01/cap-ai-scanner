@@ -25,6 +25,9 @@ from edge_node.sync_worker import SyncWorker
 
 
 class FakeSupabaseClient:
+    def upload_object(self, path: str, data: bytes, content_type: str) -> None:
+        self.bucket_objects[path] = data
+
     """In-memory PostgREST + exam-scans bucket simulator."""
 
     def __init__(self) -> None:
@@ -92,6 +95,16 @@ class FakeSupabaseClient:
         self.bucket_objects[storage_path] = jpeg_bytes
         return storage_path
 
+    def update_rubric(
+        self, exam_id: str, index: int, expected: int, questions: list[dict]
+    ) -> None:
+        exam = self.tables["exams"][exam_id]
+        old = exam["active_questions_json"]
+        revision = old[index].get("rubric_revision", 0) if index < len(old) else 0
+        if revision != expected:
+            raise RevisionConflictError("Concurrent rubric edit")
+        exam["active_questions_json"] = questions
+
     def close(self) -> None:
         pass
 
@@ -155,6 +168,107 @@ class SyncWorkerTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.worker.close()
         self._tmp.cleanup()
+
+    def test_written_rubric_round_trip_versioning_and_disable(self) -> None:
+        from edge_node.layout import CreateExamRequest
+        from edge_node.paper_models import PaperCreate, paper_template
+        from edge_node.rubric_sync import normalize
+
+        paper = PaperCreate.model_validate(
+            dict(
+                title="Sync check",
+                total_grade=20,
+                questions=[dict(kind="true_false", prompt="Is it true?", answer="T")],
+                written_questions=[
+                    dict(kind="essay", prompt="Explain", points=2),
+                    dict(kind="short_answer", prompt="Describe", points=1),
+                ],
+            )
+        )
+        template, key = paper_template(paper)
+        refs = {
+            "q2": dict(
+                model_answer="A full explanation",
+                criteria=[
+                    dict(description="First idea", weight=2),
+                    dict(description="Other idea", weight=1),
+                ],
+            ),
+            "q3": dict(
+                model_answer="A short response",
+                criteria=[dict(description="Correct idea", weight=1)],
+            ),
+        }
+        exam = self.store.create_exam(
+            template,
+            key,
+            paper.title,
+            CreateExamRequest(
+                title=paper.title, template_id="a4-student-v1", answer_key=key
+            ),
+            written_refs=refs,
+        )
+        eid = exam["id"]
+
+        def sync(worker: SyncWorker) -> None:
+            result = worker.sync_once()
+            self.assertTrue(result["ok"], result)
+
+        sync(self.worker)
+        cloud = self.fake.tables["exams"][eid]
+        self.assertNotIn("model_answer", str(cloud["template_json"]))
+        self.assertEqual(
+            [q["max_points"] for q in cloud["active_questions_json"]], [5, 10, 5]
+        )
+        self.assertEqual(
+            cloud["active_questions_json"][1]["written_rubric"]["criteria"],
+            refs["q2"]["criteria"],
+        )
+        fresh = LocalStore(Path(self._tmp.name) / "fresh.db", min_free_mb=0)
+        reader = SyncWorker(fresh, self.settings, client=self.fake)
+        sync(reader)
+        with fresh.connection() as db:
+            self.assertEqual(
+                db.execute("SELECT refs FROM enabled_rubrics").fetchone()[0],
+                normalize(refs),
+            )
+
+        def edit(store: LocalStore, value: dict) -> None:
+            with store.write() as db:
+                db.execute(
+                    "UPDATE local_rubrics SET refs_json=?,revision=revision+1,"
+                    "sync_status='pending' WHERE id=?",
+                    (normalize(value), eid),
+                )
+
+        # Simulate the pre-sync database and check persistence after closing it.
+        with fresh.write() as db:
+            db.execute("DELETE FROM local_rubrics WHERE id=?", (eid,))
+            db.execute(
+                "INSERT INTO written_rubrics VALUES (?,?)", (eid, normalize(refs))
+            )
+        upgraded = LocalStore(fresh.path, min_free_mb=0)
+        with upgraded.connection() as db:
+            self.assertEqual(
+                db.execute("SELECT refs FROM enabled_rubrics").fetchone()[0],
+                normalize(refs),
+            )
+
+        refs["q3"]["model_answer"] = "Updated"
+        edit(self.store, refs)
+        sync(self.worker)
+        self.assertEqual(cloud["active_questions_json"][2]["rubric_revision"], 2)
+        edit(fresh, {})
+        sync(reader)
+        conflict = fresh.list_conflicts()[0]
+        self.assertEqual(conflict["table_name"], "rubrics")
+        fresh.resolve_conflict(conflict["id"], "local")
+        sync(reader)
+        sync(self.worker)
+        self.assertIsNone(cloud["active_questions_json"][2]["written_rubric"])
+        with self.store.connection() as db:
+            self.assertIsNone(db.execute("SELECT * FROM enabled_rubrics").fetchone())
+        self.assertEqual(self.store.sync_summary()["total_pending"], 0)
 
     def test_saving_a_score_wakes_the_background_sync_worker(self) -> None:
         settings = self.settings.model_copy(

@@ -99,7 +99,9 @@ async function refreshAttempts() {
     return li;
   }));
 }
+let currentScan = 0;
 function showScan(result) {
+  const generation = ++currentScan;
   const status = result.paper_status;
   const score = result.grading;
   const studentLabel = [...$("paper-students").options].find((s) => s.value === result.student_ref)?.textContent || result.student_ref || "Unassigned";
@@ -121,6 +123,29 @@ function showScan(result) {
   const annotated = result.images?.[`page${status?.page}_annotated`] || result.images?.annotated;
   $("page-overlay").hidden = !annotated;
   if (annotated) $("page-overlay").src = annotated;
+  if (pendingWritten && status?.submission_id) {
+    const update = async () => {
+      if (generation !== currentScan) return;
+      try {
+        const score = await (await api("/submissions/local/" + encodeURIComponent(status.submission_id) + "/score")).json();
+        if (generation !== currentScan) return;
+        if (score.grading_status !== "pending_heavy_ai") {
+          const time = Number.isFinite(score.ai_ms) ? " · AI " + (score.ai_ms / 1000).toFixed(3) + " s" : "";
+          const checking = score.grading_note === "AI grade · Checking handwriting";
+          $("scan-result").textContent = studentLabel + "\nGrade " + score.earned_points + "/" + score.max_points + time
+            + (checking ? " · Checking handwriting" : score.grading_status === "needs_review" ? " · Check uncertain marks" : " · Grading complete");
+          if (!checking) return;
+        } else if (score.ai_attempts == null) {
+          $("scan-result").textContent = studentLabel + "\nSet model answers on the scanner to grade written responses.";
+          return;
+        }
+      } catch {
+        if (generation !== currentScan) return;
+      }
+      setTimeout(update, 2000);
+    };
+    void update();
+  }
 }
 function action(id, work) {
   $(id).addEventListener("click", async () => {

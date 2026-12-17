@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from hashlib import sha256
 from uuid import uuid4
@@ -13,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from loguru import logger
 
 from edge_node.config import Settings
+from edge_node.grading_timing import ai_timing
 from edge_node.heavy import WrittenReference, inference_routes, score_batch
 from edge_node.local_store import LocalStore
 from edge_node.student_models import utc_now
@@ -33,6 +35,7 @@ class WrittenWorker:
         )
         self.client: httpx.Client | None = None
         self.last_prepare = -60.0
+        self.grade_changed: Callable[[], None] | None = None
         self.preparation = "idle"
         self.prepare_lock = threading.Lock()
         self.pipeline = ThreadPoolExecutor(max_workers=1)
@@ -49,7 +52,7 @@ class WrittenWorker:
     def start(self) -> None:
         if self.settings.heavy_api_key:
             self.client = httpx.Client(
-                limits=httpx.Limits(max_connections=9, keepalive_expiry=60)
+                limits=httpx.Limits(max_connections=6, keepalive_expiry=60)
             )
             self.thread.start()
             self.refiner.start()
@@ -78,7 +81,7 @@ class WrittenWorker:
             with self.store.connection() as db:
                 row = db.execute(
                     """SELECT w.refs FROM local_paper_attempts a
-                    JOIN written_rubrics w ON w.exam_id=a.exam_id
+                    JOIN enabled_rubrics w ON w.exam_id=a.exam_id
                     WHERE a.id=? AND a.exam_id=? AND a.page_count=? AND
                     (SELECT count(*) FROM local_paper_pages
                      WHERE attempt_ref=a.id)=a.page_count-1
@@ -129,7 +132,7 @@ class WrittenWorker:
     def score_page(self, paper: dict, crops: list[dict]) -> None:
         with self.store.connection() as db:
             row = db.execute(
-                "SELECT refs FROM written_rubrics WHERE exam_id=?", (paper["exam_id"],)
+                "SELECT refs FROM enabled_rubrics WHERE exam_id=?", (paper["exam_id"],)
             ).fetchone()
         if not row:
             return
@@ -159,7 +162,7 @@ class WrittenWorker:
         try:
             with self.store.connection() as db:
                 if not db.execute(
-                    "SELECT 1 FROM written_rubrics WHERE exam_id=?", (exam_id,)
+                    "SELECT 1 FROM enabled_rubrics WHERE exam_id=?", (exam_id,)
                 ).fetchone():
                     self.last_prepare = -60.0
                     self.preparation = "idle"
@@ -176,13 +179,23 @@ class WrittenWorker:
                     "Authorization": "Bearer "
                     + self.settings.heavy_api_key.get_secret_value()
                 }
+                client = self.client
+
+                def prepare_route(url: str) -> None:
+                    for attempt in range(2):
+                        try:
+                            client.post(
+                                url,
+                                headers=headers,
+                                timeout=httpx.Timeout(30, connect=2.0),
+                            ).raise_for_status()
+                            return
+                        except (httpx.ConnectError, httpx.ConnectTimeout):
+                            if attempt:
+                                raise
+
                 with ThreadPoolExecutor(max_workers=len(urls)) as pool:
-                    requests = [
-                        pool.submit(self.client.post, url, headers=headers, timeout=30)
-                        for url in urls
-                    ]
-                    for request in requests:
-                        request.result().raise_for_status()
+                    list(pool.map(prepare_route, urls))
                 self.preparation = "ready"
         except Exception:
             self.preparation = "unavailable"
@@ -244,11 +257,9 @@ class WrittenWorker:
             return False
         sid = job["submission_ref"]
         try:
-            answers = [
-                a
-                for a in json.loads(job["answers_json"])
-                if a["kind"] in ("mcq", "true_false")
-            ]
+            previous = json.loads(job["answers_json"])
+            first = ai_timing(previous).get("ai_ms") if refine else None
+            answers = [a for a in previous if a["kind"] in ("mcq", "true_false")]
             refs = json.loads(job["refs"])
             crops = {
                 c["id"]: c
@@ -295,7 +306,7 @@ class WrittenWorker:
                 questions.extend(draft["questions"])
             for q in questions:
                 qid = q["question_id"]
-                ref = refs[qid]
+                ref = WrittenReference(**refs[qid]).model_dump()
                 if (
                     q["max_points"] != crops[qid]["points"]
                     or not 0 <= q["awarded_points"] <= q["max_points"]
@@ -306,6 +317,7 @@ class WrittenWorker:
                 answers.append(
                     {
                         **q,
+                        **({"first_ai_ms": first} if first is not None else {}),
                         "kind": crops[qid]["kind"],
                         "status": "graded",
                         "needs_review": False,
@@ -345,7 +357,7 @@ class WrittenWorker:
                             sid,
                             job["exam_id"],
                             sid,
-                            sum(a["awarded_points"] for a in answers),
+                            round(sum(a["awarded_points"] for a in answers), 8),
                             job["max_points"],
                             encode(answers),
                             encode(
@@ -388,19 +400,28 @@ class WrittenWorker:
                     (time.time() + delay, job["base"]),
                 )
             return True
+        if self.grade_changed:
+            self.grade_changed()
         self.sync.request_sync()
         if not refine:
             self.refine_wake.set()
         return True
 
     def routes(self, app: FastAPI) -> None:
+        @app.get("/submissions/local/{sid}/score")
+        def score(sid: str) -> dict:
+            value = self.store.active_scores([sid]).get(sid)
+            if not value:
+                raise HTTPException(404, "Unknown submission")
+            return value
+
         @app.post("/exams/local/{eid}/written/prepare")
         def warm(eid: str) -> dict:
             with self.store.connection() as db:
                 if (
                     not self.client
                     or not db.execute(
-                        "SELECT 1 FROM written_rubrics WHERE exam_id=?", (eid,)
+                        "SELECT 1 FROM enabled_rubrics WHERE exam_id=?", (eid,)
                     ).fetchone()
                 ):
                     return {"state": "idle"}
@@ -414,7 +435,7 @@ class WrittenWorker:
                 raise HTTPException(404, "Unknown exam")
             with self.store.connection() as db:
                 row = db.execute(
-                    "SELECT refs FROM written_rubrics WHERE exam_id=?", (eid,)
+                    "SELECT refs FROM enabled_rubrics WHERE exam_id=?", (eid,)
                 ).fetchone()
                 pending = db.execute(
                     """SELECT COUNT(*), COUNT(CASE WHEN j.attempts>0 THEN 1 END)
@@ -429,7 +450,12 @@ class WrittenWorker:
                     for c in exam["template"]["crops"]
                     if c["kind"] in ("essay", "short_answer")
                 ],
-                references=json.loads(row[0]) if row else {},
+                references={
+                    k: WrittenReference(**v).model_dump()
+                    for k, v in json.loads(row[0]).items()
+                }
+                if row
+                else {},
                 pending=pending[0],
                 retrying=pending[1],
             )
@@ -447,13 +473,15 @@ class WrittenWorker:
                     422, "Supply a reference for every written question."
                 )
             with self.store.write() as db:
-                if refs:
+                if questions:
                     db.execute(
-                        "INSERT OR REPLACE INTO written_rubrics VALUES (?,?)",
+                        """INSERT INTO local_rubrics(id,refs_json) VALUES (?,?)
+                        ON CONFLICT(id) DO UPDATE SET refs_json=excluded.refs_json,
+                        revision=revision+1,sync_status='pending'
+                        WHERE refs_json!=excluded.refs_json""",
                         (eid, encode({k: v.model_dump() for k, v in refs.items()})),
                     )
-                else:
-                    db.execute("DELETE FROM written_rubrics WHERE exam_id=?", (eid,))
+            self.sync.request_sync()
             return rubric(eid)
 
         @app.post("/submissions/local/{sid}/queue-written")
@@ -466,7 +494,7 @@ class WrittenWorker:
                 SELECT r.id,w.refs FROM local_submissions s
                 JOIN local_grading_revisions r
                 ON r.id=s.active_grading_revision_ref
-                JOIN written_rubrics w ON w.exam_id=r.exam_id
+                JOIN enabled_rubrics w ON w.exam_id=r.exam_id
                 WHERE s.id=? AND (
                     (? IS NULL AND s.grading_status='pending_heavy_ai') OR
                     (s.revision=? AND s.grading_status='needs_review'

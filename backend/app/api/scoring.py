@@ -149,6 +149,7 @@ def _score_items(
             question_id=qid,
             max_points=max_points,
             model_answer=item.model_answer,
+            criteria=[(c.description, c.weight) for c in item.criteria],
             required_keywords=item.required_keywords,
             synonyms=item.synonyms,
             misconceptions=item.misconceptions,
@@ -161,6 +162,7 @@ def _score_items(
 
         details.append(
             QuestionScoreDetail(
+                criterion_scores=grade_res.criterion_scores,
                 question_id=qid,
                 kind=kind,
                 ocr_text=ocr_text,
@@ -260,6 +262,7 @@ def _persist_revision(
                     "ocr_text": d.ocr_text,
                     "ocr_confidence": d.ocr_confidence,
                     "semantic_similarity": d.semantic_similarity,
+                    "criterion_scores": d.criterion_scores,
                     "keyword_coverage": d.keyword_coverage,
                     "matched_concepts": d.matched_concepts,
                     "missing_concepts": d.missing_concepts,

@@ -455,6 +455,43 @@ class PaperTests(unittest.TestCase):
         )
         self.assertEqual(self.store.get_submission(attempt)["grading"], last["grading"])
 
+    def test_scaled_paper_enables_grading_and_keeps_model_answers_private(self) -> None:
+        body = dict(
+            title="Scaled",
+            total_grade=20,
+            questions=[dict(kind="true_false", prompt="Is it true?", answer="T")],
+            written_questions=[
+                dict(
+                    prompt="Explain",
+                    points=2,
+                    model_answer="Hidden reference",
+                    criteria=[dict(description="Expected idea", weight=2)],
+                )
+            ],
+        )
+        response = self.client.post("/papers/local", json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        exam = response.json()
+        self.assertNotIn("Hidden reference", response.text)
+        self.assertNotIn("Expected idea", response.text)
+        self.assertEqual(
+            [q["max_points"] for q in exam["active_questions"]], [6.67, 13.33]
+        )
+        refs = self.client.get(f"/exams/local/{exam['id']}/written").json()[
+            "references"
+        ]
+        self.assertEqual(refs["q2"]["model_answer"], "Hidden reference")
+        self.assertEqual(refs["q2"]["semantic_weight"], 1)
+        self.assertEqual(
+            refs["q2"]["criteria"], body["written_questions"][0]["criteria"]
+        )
+        self.assertEqual(
+            self.client.post(
+                "/papers/local", json=dict(body, total_grade=0)
+            ).status_code,
+            422,
+        )
+
     def test_written_first_scores_once_and_waits_for_packet(self) -> None:
         from unittest.mock import Mock
 
@@ -470,7 +507,13 @@ class PaperTests(unittest.TestCase):
         worker = self.app.state.written
         worker.settings.heavy_api_key = SecretStr("test")
         worker.client = Mock()
-        refs = {c.id: {"model_answer": "Example"} for c in template.crops}
+        refs = {
+            c.id: {
+                "model_answer": "Example",
+                "criteria": [{"description": "Correct idea", "weight": 1}],
+            }
+            for c in template.crops
+        }
         self.client.post(
             f"/exams/local/{exam['id']}/written", json=refs
         ).raise_for_status()
@@ -496,6 +539,9 @@ class PaperTests(unittest.TestCase):
                         awarded_points=1,
                         ocr_text="Answer",
                         ocr_confidence=0.93,
+                        criterion_scores=[
+                            {"description": "Correct idea", "score": 0.5}
+                        ],
                     )
                     for c in template.crops
                 ]
@@ -518,6 +564,24 @@ class PaperTests(unittest.TestCase):
         state = self.store.submission_state(self.attempt)
         self.assertEqual(state["grading_status"], "final")
         self.assertEqual(state["grading_revisions"][-1]["earned_points"], 11)
+        from edge_node.sync_worker import SyncWorker
+        from tests.test_sync import FakeSupabaseClient
+
+        cloud = FakeSupabaseClient()
+        result = SyncWorker(self.store, self.settings, client=cloud).sync_once()
+        self.assertTrue(result["ok"], result.get("error"))
+        active = cloud.tables["submissions"][self.attempt][
+            "active_grading_revision_ref"
+        ]
+        revision = cloud.tables["grading_revisions"][active]
+        self.assertEqual(revision["earned_points"], 11)
+        written = [a for a in revision["answers_json"] if "reference" in a]
+        self.assertEqual(len(written), len(template.crops))
+        for answer in written:
+            self.assertEqual(
+                answer["reference"]["criteria"], refs[answer["question_id"]]["criteria"]
+            )
+            self.assertEqual(answer["criterion_scores"][0]["score"], 0.5)
         self.assertEqual(len(state["grading_revisions"]), 3)
         self.assertIsNotNone(state["grading_revisions"][-1]["finalized_at"])
         listed = self.store.list_submissions(10, None, exam["id"])["items"][0]

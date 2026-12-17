@@ -1,5 +1,6 @@
 """Teacher-authored objective papers and their deterministic multi-page geometry."""
 
+from decimal import Decimal
 from math import ceil
 from typing import Literal
 
@@ -43,20 +44,48 @@ class PaperQuestion(Schema):
         return self
 
 
+class Criterion(Schema):
+    description: str = Field(min_length=1, max_length=400, pattern=r"\S")
+    weight: float = Field(default=1, gt=0, le=100)
+
+
+class WrittenReference(Schema):
+    model_answer: str = Field(min_length=1, max_length=4000)
+    criteria: list[Criterion] = Field(default_factory=list, max_length=10)
+    required_keywords: list[str] = Field(default_factory=list, max_length=40)
+    synonyms: dict[str, list[str]] = Field(default_factory=dict, max_length=40)
+    misconceptions: list[str] = Field(default_factory=list, max_length=20)
+    semantic_weight: float = Field(default=1.0, ge=0, le=1)
+    keyword_weight: float = Field(default=0.0, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def compare_model_answer(self) -> "WrittenReference":
+        # Older scanners stored a keyword-heavy weighting in the rubric.
+        self.semantic_weight, self.keyword_weight = 1.0, 0.0
+        return self
+
+
 class PaperWrittenQuestion(Schema):
     prompt: str = Field(min_length=1, max_length=240)
     kind: Literal["short_answer", "essay"] = "short_answer"
     points: float = Field(default=4, gt=0, le=100)
+    model_answer: str | None = Field(default=None, min_length=1, max_length=4000)
+    criteria: list[Criterion] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
     def valid_prompt(self) -> "PaperWrittenQuestion":
         self.prompt = self.prompt.strip()
         if not self.prompt:
             raise ValueError("Written question cannot be blank")
+        if self.model_answer is not None and not self.model_answer.strip():
+            raise ValueError("Model answer cannot be blank")
+        if self.criteria and not self.model_answer:
+            raise ValueError("Provide the model answer for these criteria")
         return self
 
 
 class PaperCreate(Schema):
+    total_grade: Decimal | None = Field(default=None, gt=0, le=11200, decimal_places=2)
     title: str = Field(min_length=1, max_length=120)
     subject: str = Field(default="", max_length=80)
     date: str = Field(default="", max_length=40)
@@ -83,7 +112,31 @@ class PaperCreate(Schema):
         written_pages = ceil(len(self.written_questions) / 3)
         if obj_pages + written_pages > 25:
             raise ValueError("Use at most 25 pages per exam")
+        supplied = [q.model_answer is not None for q in self.written_questions]
+        if any(supplied) and not all(supplied):
+            raise ValueError("Provide a model answer for every written question")
+        if self.total_grade is not None:
+            self.scaled_points()
         return self
+
+    def scaled_points(self) -> list[float]:
+        """Allocate whole hundredths by largest remainder across both sections."""
+        weights = [q.points for q in [*self.questions, *self.written_questions]]
+        if self.total_grade is None:
+            return weights
+        cents = int(self.total_grade * 100)
+        values = [Decimal(str(w)) for w in weights]
+        total = sum(values)
+        quotas = [w * cents / total for w in values]
+        units = [int(q) for q in quotas]
+        order = sorted(range(len(units)), key=lambda i: units[i] - quotas[i])
+        for i in order[: cents - sum(units)]:
+            units[i] += 1
+        if min(units) < 1 or max(units) > 10000:
+            raise ValueError(
+                "Adjust the total or weights to give each question 0.01 to 100 points"
+            )
+        return [v / 100 for v in units]
 
 
 class PaperKeyChange(Schema):
@@ -106,6 +159,7 @@ class PaperExport(Schema):
 
 
 def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
+    points = body.scaled_points()
     base = load_template("a4-student-v1")
     questions = []
     for index, item in enumerate(body.questions):
@@ -130,7 +184,7 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
                 kind=item.kind,
                 prompt=item.prompt,
                 page=index // body.questions_per_page + 1,
-                points=item.points,
+                points=points[index],
                 bbox=Box(x=180, y=y, width=1280, height=330),
                 options=options,
             )
@@ -155,7 +209,7 @@ def paper_template(body: PaperCreate) -> tuple[Template, dict[str, str]]:
                 id=f"q{len(questions) + w_idx + 1}",
                 kind=item.kind,
                 page=page,
-                points=item.points,
+                points=points[len(questions) + w_idx],
                 prompt=item.prompt,
                 bbox=Box(x=198, y=crop_y, width=1244, height=crop_h),
             )

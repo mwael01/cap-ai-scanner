@@ -182,6 +182,27 @@ class SupabaseClient:
             remote_row=remote_row,
         )
 
+    def update_rubric(
+        self, exam_id: str, index: int, expected: int, questions: list[dict]
+    ) -> None:
+        """Only change the JSON definitions if the last rubric version still matches."""
+        field = f"active_questions_json->{index}->>rubric_revision"
+        try:
+            response = self._client.patch(
+                "/rest/v1/exams",
+                params={
+                    "id": f"eq.{exam_id}",
+                    field: f"eq.{expected}" if expected else "is.null",
+                },
+                json={"active_questions_json": questions},
+                headers={"Prefer": "return=representation"},
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"PATCH rubric {exam_id} failed: {exc}") from exc
+        self._raise_for_error(response, "PATCH exam rubric")
+        if not response.json():
+            raise RevisionConflictError("Concurrent rubric edit")
+
     def upload_image(self, storage_path: str, jpeg_bytes: bytes) -> str:
         """Idempotently upload a JPEG to the public exam-scans bucket."""
         return self.upload_object(storage_path, jpeg_bytes, "image/jpeg")

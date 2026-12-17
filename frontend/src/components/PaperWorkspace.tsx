@@ -52,6 +52,7 @@ export function PaperWorkspace({
   const resultPaper = scanResult?.paper_status as
     | {
         complete?: boolean;
+        submission_id?: string;
         received_pages?: number[];
         page_count?: number;
         missing_pages?: number[];
@@ -61,6 +62,20 @@ export function PaperWorkspace({
     | { objective_score?: number; objective_max_score?: number; needs_review?: boolean; crops?: { status: string }[] }
     | undefined;
   const pendingWritten = resultGrade?.crops?.filter((crop) => crop.status === 'pending_heavy_ai').length ?? 0;
+  const submission = dataset.submissions.find(s => s.id === resultPaper?.submission_id);
+  const grade = dataset.grading_revisions.find(r => r.id === submission?.active_grading_revision_ref
+    && r.submission_ref === submission?.id && submission?.grading_status !== 'pending_heavy_ai');
+  const batches = new Map<string, number>();
+  let firstMs: number | undefined;
+  if (Array.isArray(grade?.answers_json)) {
+    for (const entry of grade.answers_json) {
+      const answer = entry as Record<string,unknown>;
+      if (typeof answer.ai_batch_id === 'string' && typeof answer.ai_batch_ms === 'number')
+        batches.set(answer.ai_batch_id, answer.ai_batch_ms);
+      if (typeof answer.first_ai_ms === 'number') firstMs = answer.first_ai_ms;
+    }
+  }
+  const batchMs = Array.from(batches.values()).reduce((a,b) => a+b,0);
   const resultStudent = dataset.students.find((student) => student.id === scanResult?.student_ref);
   const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
@@ -258,9 +273,9 @@ export function PaperWorkspace({
         {statusError && (
           <p className="text-sm text-slate-600">Scanner status is unavailable. Saved PDFs remain accessible.</p>
         )}
-        <details>
-          <summary className="cursor-pointer text-sm font-medium">
-            Prepare a new paper from questions
+        <details className="rounded-xl border border-slate-200 p-4">
+          <summary className="cursor-pointer text-base font-semibold text-indigo-700">
+            Create exam
           </summary>
           <div ref={editor} />
           <div className="mb-3 grid gap-2 sm:grid-cols-2">
@@ -291,7 +306,7 @@ export function PaperWorkspace({
               })
             }
           >
-            Prepare paper
+            Save new exam
           </Button>
         </details>
         {currentPaper && (
@@ -510,13 +525,18 @@ export function PaperWorkspace({
                 {!resultPaper.complete && ` Missing: ${resultPaper.missing_pages?.join(', ')}`}
               </p>
             )}
-            {!!resultGrade?.objective_max_score && (
+            {grade ? <p role="status">
+              Grade {grade.earned_points} / {grade.max_points}
+              {batchMs > 0 && ` · AI ${((firstMs ?? batchMs)/1000).toFixed(3)} s`}
+              {firstMs != null && ` · Recheck ${(batchMs/1000).toFixed(3)} s`}
+              {grade.reason === 'AI grade · Checking handwriting' && ' · Checking handwriting'}
+            </p> : !!resultGrade?.objective_max_score && (
               <p>
                 {resultPaper && !resultPaper.complete ? 'Page objective score' : 'Objective score'}:{' '}
                 {resultGrade.objective_score} / {resultGrade.objective_max_score}
               </p>
             )}
-            {!!pendingWritten && <p>Written responses saved for AI grading ({pendingWritten}).</p>}
+            {!grade && !!pendingWritten && <p>Written responses saved for AI grading ({pendingWritten}).</p>}
             {resultGrade?.needs_review && <p>Teacher review required for uncertain marks.</p>}
             <p>
               {scanResult.cloud_synced

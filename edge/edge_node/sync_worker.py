@@ -11,6 +11,7 @@ from loguru import logger
 
 from edge_node.config import Settings
 from edge_node.local_store import LocalStore
+from edge_node.rubric_sync import attach, split_exam
 from edge_node.supabase_client import (
     RevisionConflictError,
     SupabaseClient,
@@ -215,6 +216,43 @@ class SyncWorker:
             self.store.acknowledge(table, row)
         return True
 
+    def _push_rubric(self, client: SupabaseClient, row: dict) -> bool:
+        eid = row["id"]
+        if self.store.has_open_conflict("rubrics", eid) or self.store.has_open_conflict(
+            "exams", eid
+        ):
+            return False
+        exams = client.fetch_by_field("exams", "id", eid)
+        if not exams:
+            return False
+        exam, remote = split_exam(exams[0])
+        base = self.store.sync_base("rubrics", eid)
+        if (
+            remote
+            and row["revision"] == remote["revision"]
+            and equivalent("rubrics", row, remote)
+        ):
+            self.store.acknowledge("rubrics", row)
+            return True
+        if (remote or base) and not (
+            remote
+            and base
+            and remote["revision"] == base["revision"]
+            and equivalent("rubrics", remote, base)
+        ):
+            self._conflict("rubrics", row, remote)
+            return False
+        questions, index = attach(exam, row)
+        try:
+            client.update_rubric(
+                eid, index, remote["revision"] if remote else 0, questions
+            )
+        except RevisionConflictError:
+            # The next pull compares both versions and opens a teacher conflict.
+            return False
+        self.store.acknowledge("rubrics", row)
+        return True
+
     def _push_immutable(self, client: SupabaseClient, table: str, row: dict) -> bool:
         eid = str(row["id"])
         if self.store.has_open_conflict(table, eid):
@@ -270,8 +308,14 @@ class SyncWorker:
                             deferred.append(row)
                         else:
                             pushed += 1
+            rubrics = {r["id"]: r for r in pending["rubrics"]}
             for row in pending["exams"]:
+                if row["id"] in rubrics:
+                    row = _serialize_row("exams", row)
+                    row["active_questions_json"], _ = attach(row, rubrics[row["id"]])
                 pushed += self._push_immutable(client, "exams", row)
+            for row in pending["rubrics"]:
+                pushed += self._push_rubric(client, row)
             for row in deferred:
                 pushed += self._push_versioned(client, "assessments", row)
             for row in pending["exam_assignments"]:

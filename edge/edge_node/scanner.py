@@ -26,7 +26,7 @@ from edge_node.capture_queue import CaptureQueue, QueueFull
 from edge_node.config import Settings
 from edge_node.grading_timing import measured_grading_ms
 from edge_node.layout import GradeRequest, Schema, Template
-from edge_node.local_store import StorageError
+from edge_node.local_store import LocalStore, StorageError
 from edge_node.paper_gate import PaperGate
 from edge_node.quality import EXPECTED_IDS, marker_frame, page_quad
 from edge_node.student_identity import read_identity_region
@@ -88,6 +88,7 @@ class Scanner:
         paper_template: Callable[[str], Template | None] = lambda _: None,
     ) -> None:
         self.settings, self.camera, self.process = settings, camera, process
+        self.store: LocalStore | None = None
         self.preview_rotation = preview_rotation
         self.paper_template = paper_template
         self.queue = CaptureQueue(
@@ -173,6 +174,9 @@ class Scanner:
                     result, page=paper["page"] if paper else None
                 )
             if paper:
+                job["submission_id"] = paper.get("attempt_id")
+                job["page"] = paper["page"]
+                job["completed_packet"] = paper["complete"]
                 job["annotated_url"] = result.get("images", {}).get(
                     f"page{paper['page']}_annotated", job["annotated_url"]
                 )
@@ -196,6 +200,11 @@ class Scanner:
             self.version += 1
             self.condition.notify_all()
 
+    def grade_changed(self) -> None:
+        with self.condition:
+            self.version += 1
+            self.condition.notify_all()
+
     def set_markers(self, markers: list[dict]) -> None:
         with self.condition:
             if markers != self.markers:
@@ -210,7 +219,7 @@ class Scanner:
         except CameraError as exc:
             stream = {"detail": str(exc), "available": False}
         with self.condition:
-            return {
+            snapshot = {
                 "version": self.version,
                 "options": self.options.model_dump(),
                 "preview_rotation": self.preview_rotation(),
@@ -222,6 +231,50 @@ class Scanner:
                 "marker_checks": self.gate.marker_checks,
                 "queue": self.summary,
             }
+        # Capture reports are immutable. Resolve the current grade independently
+        # so AI completion, rechecks and corrections can update existing rows.
+        if self.store:
+            jobs = [dict(job) for job in snapshot["queue"]["jobs"]]
+            ids = list({j["submission_id"] for j in jobs if j.get("submission_id")})
+            try:
+                scores = self.store.active_scores(ids)
+            except StorageError:
+                return snapshot
+            for job in jobs:
+                active = scores.get(job.get("submission_id"))
+                if not active:
+                    continue
+                if not job["completed_packet"]:
+                    job["grading_note"] = f"Page {job['page']} saved"
+                    continue
+                job.update(active)
+                state = active["grading_status"]
+                if state == "pending_heavy_ai":
+                    job["grading_note"] = (
+                        (
+                            "Ready to grade"
+                            if active["has_rubric"]
+                            else "Set model answers"
+                        )
+                        if active["ai_attempts"] is None
+                        else "Retrying AI grading"
+                        if active["ai_attempts"]
+                        else "AI grading in progress"
+                    )
+                    job["score_max"] = None
+                else:
+                    job["score"] = active["earned_points"]
+                    job["score_max"] = active["max_points"]
+                    if state == "needs_review":
+                        job["grading_note"] = "Check uncertain marks"
+                    elif active["grading_note"] == "AI grade · Checking handwriting":
+                        job["grading_note"] = "AI graded · Checking handwriting"
+                    elif active["grading_note"] == "AI grade":
+                        job["grading_note"] = "AI grading complete"
+                    else:
+                        job["grading_note"] = "Graded"
+            snapshot["queue"] = {**snapshot["queue"], "jobs": jobs}
+        return snapshot
 
     def configure(self, options: ScannerOptions) -> None:
         if options.enabled and not isinstance(self.camera(), UsbCamera):
@@ -453,6 +506,8 @@ def install_scanner(
         lambda: app.state.preview_orientation.rotation,
         selected_paper,
     )
+    scanner.store = app.state.store
+    app.state.written.grade_changed = scanner.grade_changed
 
     @app.get("/scanner/status")
     def status() -> JSONResponse:

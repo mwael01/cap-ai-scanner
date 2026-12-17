@@ -13,7 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from edge_node.cloud_store import CloudStore
-from edge_node.grading_timing import measured_grading_ms
+from edge_node.grading_timing import ai_timing, measured_grading_ms
 from edge_node.layout import (
     CreateExamRequest,
     GradeRequest,
@@ -23,6 +23,7 @@ from edge_node.layout import (
 )
 from edge_node.paper_store import PaperStore
 from edge_node.roster_import import ImportStore
+from edge_node.rubric_sync import normalize
 from edge_node.student_models import StudentError
 from edge_node.student_progress import ProgressStore
 from edge_node.student_schema import (
@@ -169,11 +170,19 @@ class LocalStore(
                     CREATE TABLE IF NOT EXISTS written_rubrics(
                       exam_id TEXT PRIMARY KEY REFERENCES local_exams(id),
                       refs TEXT NOT NULL);
+                    CREATE TABLE IF NOT EXISTS local_rubrics(
+                      id TEXT PRIMARY KEY REFERENCES local_exams(id),
+                      refs_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+                      sync_status TEXT NOT NULL DEFAULT 'pending');
+                    CREATE VIEW IF NOT EXISTS enabled_rubrics AS
+                      SELECT id AS exam_id, refs_json AS refs FROM local_rubrics
+                      WHERE refs_json!='{}';
                     CREATE TABLE IF NOT EXISTS written_jobs(
                       base TEXT PRIMARY KEY REFERENCES local_grading_revisions(id),
                       refs TEXT NOT NULL, attempts INTEGER DEFAULT 0,
                       retry_at REAL DEFAULT 0);
-                    CREATE TRIGGER IF NOT EXISTS queue_written
+                    DROP TRIGGER IF EXISTS queue_written;
+                    CREATE TRIGGER IF NOT EXISTS queue_written_v2
                     AFTER UPDATE OF active_grading_revision_ref ON local_submissions
                     WHEN NEW.grading_status='pending_heavy_ai'
                     AND NEW.active_grading_revision_ref IS NOT
@@ -181,12 +190,24 @@ class LocalStore(
                     BEGIN
                       INSERT OR IGNORE INTO written_jobs(base, refs)
                       SELECT r.id,w.refs FROM local_grading_revisions r
-                      JOIN written_rubrics w ON w.exam_id=r.exam_id
+                      JOIN enabled_rubrics w ON w.exam_id=r.exam_id
                       WHERE r.id=NEW.active_grading_revision_ref
                       AND r.source='automated' AND r.finalized_at IS NULL;
                     END;
                     """)
+                    # Preserve the original table as upgrade evidence. Disabled
+                    # settings remain versioned tombstones and cannot be revived.
+                    for row in db.execute(
+                        "SELECT exam_id,refs FROM written_rubrics WHERE NOT EXISTS "
+                        "(SELECT 1 FROM local_rubrics WHERE id=exam_id)"
+                    ).fetchall():
+                        db.execute(
+                            "INSERT OR IGNORE INTO local_rubrics(id,refs_json) "
+                            "VALUES (?,?)",
+                            (row["exam_id"], normalize(json.loads(row["refs"]))),
+                        )
                     db.execute("SELECT id, report_json FROM local_submissions LIMIT 0")
+                    db.commit()
                 self._initialized = True
             except (sqlite3.Error, OSError) as exc:
                 self._last_error = str(exc)
@@ -270,6 +291,7 @@ class LocalStore(
         key: dict[str, str],
         title: str,
         options: CreateExamRequest | None = None,
+        written_refs: dict | None = None,
     ) -> dict:
         self.require_capacity()
         exam = exam_snapshot(template, key, title)
@@ -309,6 +331,11 @@ class LocalStore(
             )
         with self.write() as db:
             self._insert_exam(db, exam)
+            if written_refs:
+                db.execute(
+                    "INSERT INTO local_rubrics(id,refs_json) VALUES (?,?)",
+                    (exam["id"], normalize(written_refs)),
+                )
         return self.get_exam(exam["id"])
 
     @staticmethod
@@ -417,6 +444,46 @@ version_number FROM local_exams
             )
         return None if row is None else json.loads(row[0])
 
+    def active_scores(self, ids: list[str]) -> dict[str, dict]:
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self.connection() as db:
+            rows = db.execute(
+                f"""
+                SELECT s.id,s.grading_status,r.earned_points,r.max_points,
+                       CASE WHEN r.source='automated' THEN r.reason END grading_note,
+                       r.answers_json, j.attempts AS ai_attempts,
+                       w.exam_id IS NOT NULL AS has_rubric,
+                       previous.answers_json AS first_answers
+                FROM local_submissions s
+                JOIN local_grading_revisions r ON r.id=s.active_grading_revision_ref
+                AND s.id=r.submission_ref
+                LEFT JOIN written_jobs j ON j.base=r.id
+                LEFT JOIN enabled_rubrics w ON w.exam_id=r.exam_id
+                LEFT JOIN local_grading_revisions previous
+                    ON previous.submission_ref=s.id AND previous.source='automated'
+                    AND previous.revision_number=r.revision_number-1
+                    AND previous.reason IN ('AI grade · Checking handwriting',
+                      'Preliminary AI draft · OCR refinement pending')
+                    AND r.source='automated' AND r.reason='AI grade'
+                WHERE s.id IN ({placeholders})
+            """,
+                ids,
+            ).fetchall()
+        scores = {}
+        for row in rows:
+            item = dict(row)
+            item.update(ai_timing(json.loads(item.pop("answers_json"))))
+            first = item.pop("first_answers")
+            if first and "ai_inference_ms" in item:
+                initial = ai_timing(json.loads(first)).get("ai_inference_ms")
+                if initial is not None:
+                    item["recheck_inference_ms"] = item["ai_inference_ms"]
+                    item["ai_inference_ms"] = initial
+            scores[item.pop("id")] = item
+        return scores
+
     def list_submissions(
         self,
         limit: int,
@@ -432,13 +499,6 @@ demo_sample,
 """
             "objective_score,objective_max_score,needs_review,sync_status,"
             "student_ref,assignment_ref,identity_status,grading_status,revision,"
-            "(SELECT earned_points FROM local_grading_revisions "
-            "WHERE id=active_grading_revision_ref) AS earned_points,"
-            "(SELECT max_points FROM local_grading_revisions "
-            "WHERE id=active_grading_revision_ref) AS max_points,"
-            "(SELECT reason FROM local_grading_revisions "
-            "WHERE id=active_grading_revision_ref AND source='automated') "
-            "AS grading_note,"
             "(SELECT name FROM local_students WHERE id=student_ref) AS student_name,"
             "(SELECT student_code FROM local_students WHERE id=student_ref) "
             "AS student_code,report_json "
@@ -460,9 +520,11 @@ demo_sample,
         args.append(limit + 1)
         with self.connection() as db:
             rows = db.execute(sql, args).fetchall()
+        scores = self.active_scores([r["id"] for r in rows[:limit]])
         items = []
         for row in rows[:limit]:
             item = dict(row)
+            item.update(scores.get(item["id"], {}))
             item["grading_ms"] = measured_grading_ms(
                 json.loads(item.pop("report_json"))
             )

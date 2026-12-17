@@ -40,7 +40,7 @@
           <form id="rubric-form">
             <h2>Automatic written grading</h2>
             <p id="rubric-info"></p>
-            <p>The Pi sends written answer crops and references as pages arrive. Once the packet is complete, drafts sync to Submissions for teacher approval. Changes apply to future scans.</p>
+            <p>The AI compares each written answer with its model answer. Grades appear automatically after the last page and sync to Submissions. Changes apply to future scans.</p>
             <section id="rubric-fields"></section>
             <button type="submit" class="primary">Save and enable</button>
             <button type="button" id="rubric-disable">Disable</button>
@@ -60,14 +60,14 @@
         <h2 id="capture-heading">Recent scans</h2>
         <div class="table-scroll">
           <table>
-            <thead><tr><th scope="col">Captured</th><th scope="col">Status</th><th scope="col">Objective score</th><th scope="col">Grading time</th><th scope="col">Images</th></tr></thead>
+            <thead><tr><th scope="col">Captured</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Grading time</th><th scope="col">Images</th></tr></thead>
             <tbody id="scan-history"><tr><td colspan="5">Select an exam to see scans.</td></tr></tbody>
           </table>
         </div>
       </section>
       <section class="lens-section" aria-labelledby="scores-heading">
         <h2 id="scores-heading">Student scores</h2>
-        <p class="caption">Grading time includes all pages scored on the scanner.</p>
+        <p class="caption">AI time includes handwriting recognition, scoring and network requests. Recheck shows extra processing. Older scans show a minimum (≥) from recorded inference times. OMR measures bubble scoring.</p>
         <div class="table-scroll">
           <table>
             <thead><tr><th scope="col">Student</th><th scope="col">Grade</th><th scope="col">Grading</th><th scope="col">Grading time</th><th scope="col">Sync</th></tr></thead>

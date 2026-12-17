@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from edge_node.rubric_sync import split_exam
+
 SYNC_DDL = """
 CREATE TABLE IF NOT EXISTS local_sync_state (
     key TEXT PRIMARY KEY,
@@ -44,6 +46,7 @@ CREATE TABLE IF NOT EXISTS local_sync_bases (
 """
 
 MUTABLE_FIELDS = {
+    "rubrics": ("refs_json",),
     "students": ("student_code", "name", "email", "archived"),
     "classes": ("code", "name", "academic_year", "archived"),
     "subjects": ("code", "name", "academic_year", "archived"),
@@ -73,6 +76,7 @@ def equivalent(table: str, local: dict, remote: dict) -> bool:
 
 
 SYNC_TABLES_WITH_STATUS = (
+    "local_rubrics",
     "local_subjects",
     "local_classes",
     "local_students",
@@ -259,6 +263,9 @@ class SyncStore:
                     "SELECT 1 FROM local_sync_pushed p "
                     "WHERE p.table_name='exams' AND p.entity_id=e.id"
                     ") ORDER BY e.created_at"
+                ),
+                "rubrics": rows(
+                    "SELECT * FROM local_rubrics WHERE sync_status='pending'"
                 ),
                 "exam_assignments": rows(
                     "SELECT * FROM local_exam_assignments WHERE sync_status='pending' "
@@ -492,12 +499,25 @@ class SyncStore:
                         )
                         counts["conflicts"] += 1
                         continue
+                    if table == "exams":
+                        row, rubric = split_exam(row)
+                    else:
+                        rubric = None
                     outcome = self._apply_remote_db(db, table, row)
                     counts["conflicts" if outcome == "conflict" else outcome] += 1
+                    if rubric and outcome != "conflict":
+                        result = self._apply_remote_db(db, "rubrics", rubric)
+                        counts["conflicts" if result == "conflict" else result] += 1
         return counts
 
     def apply_remote_row(self, table_name: str, remote_row: dict[str, Any]) -> str:
         with self.write() as db:
+            if table_name == "exams":
+                remote_row, rubric = split_exam(remote_row)
+                result = self._apply_remote_db(db, table_name, remote_row)
+                if rubric and result != "conflict":
+                    return self._apply_remote_db(db, "rubrics", rubric)
+                return result
             return self._apply_remote_db(db, table_name, remote_row)
 
     def _apply_remote_db(self, db: sqlite3.Connection, table: str, row: dict) -> str:

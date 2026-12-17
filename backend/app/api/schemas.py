@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Criterion(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    description: str = Field(min_length=1, max_length=400)
+    weight: float = Field(default=1, gt=0, le=100)
 
 
 class RubricQuestionInput(BaseModel):
@@ -13,11 +19,12 @@ class RubricQuestionInput(BaseModel):
     question_id: str = Field(min_length=1, max_length=32)
     max_points: float | None = Field(default=None, gt=0, le=100)
     model_answer: str = Field(min_length=1, max_length=4000)
+    criteria: list[Criterion] = Field(default_factory=list, max_length=10)
     required_keywords: list[str] = Field(default_factory=list, max_length=40)
     synonyms: dict[str, list[str]] = Field(default_factory=dict)
     misconceptions: list[str] = Field(default_factory=list, max_length=20)
-    semantic_weight: float = Field(default=0.60, ge=0.0, le=1.0)
-    keyword_weight: float = Field(default=0.40, ge=0.0, le=1.0)
+    semantic_weight: float = Field(default=1.0, ge=0.0, le=1.0)
+    keyword_weight: float = Field(default=0.0, ge=0.0, le=1.0)
     image_base64: str | None = None
     mock_ocr_text: str | None = None
     fast_draft: bool = False
@@ -54,6 +61,7 @@ class RegradeRequest(BaseModel):
 
 
 class QuestionScoreDetail(BaseModel):
+    criterion_scores: list[dict] = Field(default_factory=list)
     question_id: str
     kind: str
     ocr_text: str
