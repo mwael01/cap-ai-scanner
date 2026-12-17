@@ -229,6 +229,45 @@ def test_model_answer_drives_marks_even_when_terms_match(
     )
 
 
+def test_criterion_negation_preserves_other_credit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grader = SemanticRubricGrader(model_id="test", model_dir=Path("."), mock_mode=True)
+    monkeypatch.setattr(grader, "_semantic_similarity", lambda text, ref: 1.0)
+    first = "Oxygen is the final electron acceptor."
+    second = "Mitochondria generate ATP."
+    rubric = RubricSpec(
+        question_id="q",
+        max_points=8,
+        model_answer=f"{first} {second}",
+        required_keywords=[],
+        synonyms={},
+        criteria=[(first, 3), (second, 1)],
+    )
+    assert grader.grade(rubric.model_answer, rubric).awarded_points == 8
+    for negative in ["is not", "isn't"]:
+        result = grader.grade(
+            f"Oxygen {negative} the final electron acceptor. {second}", rubric
+        )
+        assert [c["coverage"] for c in result.criterion_scores] == [0, 1]
+        assert result.awarded_points == 2
+    assert [c["coverage"] for c in grader.grade("", rubric).criterion_scores] == [0, 0]
+    monkeypatch.setattr(
+        grader, "_semantic_similarity", lambda text, ref: float(ref != second)
+    )
+    incomplete = RubricSpec(
+        question_id="q",
+        max_points=8,
+        model_answer=first,
+        required_keywords=[],
+        synonyms={},
+        criteria=[(first, 3), (second, 1)],
+    )
+    assert grader.grade(first, incomplete).awarded_points == 7
+    monkeypatch.setattr(grader, "_semantic_similarity", lambda text, ref: 0.25)
+    assert grader.grade("Cells divide by mitosis.", rubric).awarded_points == 0
+
+
 def test_criteria_weights_change_partial_credit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

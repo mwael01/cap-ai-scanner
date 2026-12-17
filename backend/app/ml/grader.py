@@ -19,6 +19,20 @@ def _tokenize(text: str) -> list[str]:
     return _WORD_RE.findall(text.lower())
 
 
+def _opposite(left: str, right: str) -> bool:
+    """Detect a direct polarity reversal without treating every 'not' as wrong."""
+
+    def signature(text: str) -> tuple[bool, list[str]]:
+        words = _tokenize(re.sub(r"n['’]t\b", " not", text.casefold()))
+        return bool(set(words) & NEGATION_TOKENS), [
+            w for w in words if w not in NEGATION_TOKENS
+        ]
+
+    negative, words = signature(left)
+    other_negative, other_words = signature(right)
+    return negative != other_negative and words == other_words
+
+
 @dataclass(frozen=True)
 class RubricSpec:
     """Teacher-defined grading rubric for one written question."""
@@ -198,6 +212,10 @@ class SemanticRubricGrader:
                 max_points=rubric.max_points,
                 semantic_similarity=0.0,
                 keyword_coverage=0.0,
+                criterion_scores=[
+                    dict(description=d, weight=w, coverage=0.0)
+                    for d, w in rubric.criteria
+                ],
                 contradiction_penalty=0.0,
                 matched_concepts=[],
                 missing_concepts=list(rubric.required_keywords),
@@ -269,17 +287,24 @@ class SemanticRubricGrader:
         # The biology encoder gives related but incomplete sentences a nonzero
         # cosine. Scale its development-set range before converting to points.
         alignment = float(np.clip((sim - 0.10) / 0.78, 0, 1))
-        raw_ratio = (w_sem * alignment + w_kw * kw_cov) / weight_sum
+        exact = clean_text.casefold() == rubric.model_answer.strip().casefold()
+        raw_ratio = 1.0 if exact else (w_sem * alignment + w_kw * kw_cov) / weight_sum
         criterion_scores = []
+        contradicted_criterion = False
         if rubric.criteria:
             # Compare expected statements to the whole response and individual
             # sentences, so unrelated sentences don't dilute a covered idea.
-            parts = [clean_text, *re.split(r"(?<=[.!?;])\s+", clean_text)[:8]]
+            parts = [clean_text, expanded, *re.split(r"(?<=[.!?;])\s+", clean_text)[:8]]
+            if expanded != clean_text:
+                parts.extend(re.split(r"(?<=[.!?;])\s+", expanded)[:8])
             parts = list(dict.fromkeys(parts))
             vectors = [self._embed(p) for p in parts] if not self.mock_mode else []
             weighted = 0.0
             for description, weight in rubric.criteria:
-                if vectors:
+                if any(_opposite(part, description) for part in parts):
+                    similarity = 0.0
+                    contradicted_criterion = True
+                elif vectors:
                     target = self._embed(description)
                     similarity = max(float(np.dot(v, target)) for v in vectors)
                 else:
@@ -295,18 +320,24 @@ class SemanticRubricGrader:
                         coverage=round(coverage, 4),
                     )
                 )
-            raw_ratio = 0.5 * (
-                raw_ratio + weighted / sum(w for _, w in rubric.criteria)
-            )
+            criteria_ratio = weighted / sum(w for _, w in rubric.criteria)
+            # A negated copy can have almost perfect cosine similarity. Keep
+            # credit for independent correct criteria without a similarity bonus.
+            if (
+                not exact
+                and alignment < 0.25
+                and all(c["coverage"] < 0.25 for c in criterion_scores)
+            ):
+                # Weak topical similarity alone is insufficient for credit.
+                raw_ratio = 0.0
+            elif contradicted_criterion:
+                raw_ratio = min(raw_ratio, criteria_ratio)
+            else:
+                raw_ratio = 0.5 * (raw_ratio + criteria_ratio)
         student = _tokenize(clean_text)
         reference = _tokenize(rubric.model_answer)
-        exact = clean_text.casefold() == rubric.model_answer.strip().casefold()
         # Similarity alone can be high for a negated copy of the model answer.
-        opposite = bool(set(student) & NEGATION_TOKENS) != bool(
-            set(reference) & NEGATION_TOKENS
-        ) and [w for w in student if w not in NEGATION_TOKENS] == [
-            w for w in reference if w not in NEGATION_TOKENS
-        ]
+        opposite = _opposite(clean_text, rubric.model_answer)
         vocabulary = {
             token
             for kw in rubric.required_keywords
@@ -354,14 +385,15 @@ class SemanticRubricGrader:
             and not self._has_negation_near(lowered, phrase)
         ]
         penalty = 0.0
-        if opposite:
-            penalty = raw_ratio
-        elif negated_count or ("never" in student and "never" not in reference):
-            penalty += rubric.contradiction_penalty
+        if not contradicted_criterion:
+            if opposite:
+                penalty = raw_ratio
+            elif negated_count or ("never" in student and "never" not in reference):
+                penalty += rubric.contradiction_penalty
         if matched_misconceptions and not opposite:
             penalty += 2 * rubric.contradiction_penalty * len(matched_misconceptions)
         if exact:
-            raw_ratio, penalty = 1.0, 0.0
+            penalty = 0.0
             matched_misconceptions = []
             negated_count = 0
         final_ratio = float(np.clip(raw_ratio - penalty, 0.0, 1.0))
@@ -379,7 +411,7 @@ class SemanticRubricGrader:
             f"Model answer similarity {sim:.0%}. "
             f"Score {awarded:g}/{rubric.max_points:g}."
         ]
-        if criterion_scores and not exact:
+        if criterion_scores:
             feedback_parts.extend(
                 f"{c['description']} ({c['coverage']:.0%} alignment, "
                 f"weight {c['weight']:g})."
@@ -395,7 +427,7 @@ class SemanticRubricGrader:
             feedback_parts.append(
                 f"Misconception detected: {', '.join(matched_misconceptions)}."
             )
-        elif penalty:
+        elif penalty or contradicted_criterion:
             feedback_parts.append(
                 "Check for contradicted or negated scientific statements."
             )
