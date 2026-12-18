@@ -16,13 +16,14 @@ for path in (here.parent / "app").rglob("*.py"):
     dest = stage / path.relative_to(here.parent)
     dest.parent.mkdir(parents=True, exist_ok=True)
     copyfile(path, dest)
-workers = ("index", "ocr1", "ocr2", "lines0", "lines1", "lines2")
+workers = ("index", "ocr1", "ocr2", *(f"lines{i}" for i in range(9)))
 for worker in workers:
     copyfile(here / "index.py", stage / f"api/{worker}.py")
 copyfile(here / "requirements.txt", stage / "requirements.txt")
 (stage / "vercel.json").write_text(
     json.dumps(
         {
+            "regions": ["fra1"],
             "rewrites": [
                 *[
                     {"source": f"/{name}/(.*)", "destination": f"/api/{name}"}

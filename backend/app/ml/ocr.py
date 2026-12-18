@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 from loguru import logger
 from PIL import Image
+from rapidfuzz.distance import Levenshtein
 
 from app.ml.line_segmenter import segment_lines
 
@@ -218,6 +219,101 @@ class HandwritingOCR:
         conf = float(sum(probs) / len(probs)) if probs else 0.0
         return text, min(1.0, max(0.0, conf))
 
+    # Production delegates independent lines, never the rubric or student ID.
+    parallel_line: (
+        Callable[[int, np.ndarray, np.ndarray | None, bool], tuple[str, float]] | None
+    ) = None
+
+    def _final_lines(
+        self, lines: list[np.ndarray], faint: list[np.ndarray], recovered: bool
+    ) -> list[tuple[str, float]]:
+        def read(index: int) -> tuple[str, float]:
+            line = lines[index]
+            other = faint[index] if len(lines) == len(faint) else None
+            if index % 4 and self.parallel_line is not None:
+                try:
+                    return self.parallel_line(index % 4 - 1, line, other, recovered)
+                except Exception:
+                    logger.warning("Line worker unavailable, checking locally")
+            return self.read_line(line, other, recovered)
+
+        if self.parallel_line is None or len(lines) < 2:
+            return [read(i) for i in range(len(lines))]
+
+        # One lane per warm worker. Preserve reading order even for long crops.
+        def lane(start: int) -> list[tuple[int, tuple[str, float]]]:
+            return [(i, read(i)) for i in range(start, len(lines), 4)]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rows = [
+                r for group in pool.map(lane, range(min(4, len(lines)))) for r in group
+            ]
+        return [r for _, r in sorted(rows)]
+
+    def read_line(
+        self, line_bgr: np.ndarray, other: np.ndarray | None, recovered: bool
+    ) -> tuple[str, float]:
+        """Budget optional checks per line. Always finish primary recognition."""
+        start = time.perf_counter()
+        primary = self._greedy_decode_onnx(line_bgr)
+        if primary[1] >= 0.95:
+            return primary
+
+        options = [primary]
+
+        def budget_left() -> bool:
+            # Reserve one more decode using the observed per-line cost.
+            elapsed = time.perf_counter() - start
+            return elapsed + elapsed / len(options) <= 3.1
+
+        if not recovered and budget_left():
+            gray = cv2.cvtColor(line_bgr, cv2.COLOR_BGR2GRAY)
+            background = cv2.GaussianBlur(gray, (0, 0), 12)
+            ink = cv2.subtract(background, gray)
+            enhanced = 255 - cv2.convertScaleAbs(
+                ink, alpha=150 / max(20, np.percentile(ink, 99))
+            )
+            options.append(
+                self._greedy_decode_onnx(cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR))
+            )
+        # Try the padded crop first so faint ascenders are not cut off.
+        if (
+            other is not None
+            and (primary[1] < 0.92 or not np.array_equal(other, line_bgr))
+            and budget_left()
+        ):
+            options.append(
+                self._greedy_decode_onnx(
+                    cv2.copyMakeBorder(other, 5, 5, 0, 0, cv2.BORDER_REPLICATE)
+                )
+            )
+        if not recovered and budget_left():
+            options.append(
+                self._greedy_decode_onnx(
+                    cv2.copyMakeBorder(line_bgr, 8, 8, 0, 0, cv2.BORDER_REPLICATE)
+                )
+            )
+        # Resolve conflicting readings with the unpadded segmentation only
+        # when it differs and there is enough time for another inference.
+        if (
+            other is not None
+            and not np.array_equal(other, line_bgr)
+            and len({text for text, _ in options}) > 1
+            and budget_left()
+        ):
+            options.append(self._greedy_decode_onnx(other))
+        # Reward agreement between readings, without using the answer key.
+        median = max(1.0, float(np.median([len(t) for t, _ in options])))
+
+        def quality(item: tuple[str, float]) -> float:
+            text, confidence = item
+            agreement = sum(
+                Levenshtein.normalized_similarity(text, t) for t, _ in options
+            ) / len(options)
+            return confidence - 0.1 * abs(len(text) - median) / median + 0.1 * agreement
+
+        return max(options, key=quality)
+
     def transcribe_crop(
         self,
         image_bytes: bytes,
@@ -267,60 +363,12 @@ class HandwritingOCR:
             lines_bgr = faint
         transcribed: list[str] = []
         confidences: list[float] = []
-        draft = self._draft_lines(lines_bgr) if fast_draft else None
-        for index, line_bgr in enumerate(lines_bgr):
-            decoded, conf = (
-                draft[index]
-                if draft is not None
-                else self._greedy_decode_onnx(line_bgr)
-            )
-            if not fast_draft and conf < 0.95:
-                options = [(decoded, conf)]
-                if not recovered:
-                    gray = cv2.cvtColor(line_bgr, cv2.COLOR_BGR2GRAY)
-                    background = cv2.GaussianBlur(gray, (0, 0), 12)
-                    ink = cv2.subtract(background, gray)
-                    enhanced = 255 - cv2.convertScaleAbs(
-                        ink, alpha=150 / max(20, np.percentile(ink, 99))
-                    )
-                    options.append(
-                        self._greedy_decode_onnx(
-                            cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)
-                        )
-                    )
-                    options.append(
-                        self._greedy_decode_onnx(
-                            cv2.copyMakeBorder(
-                                line_bgr, 8, 8, 0, 0, cv2.BORDER_REPLICATE
-                            )
-                        )
-                    )
-                if len(faint) == len(lines_bgr):
-                    other = faint[index]
-                    alternate = (
-                        (decoded, conf)
-                        if np.array_equal(other, line_bgr)
-                        else self._greedy_decode_onnx(other)
-                    )
-                    if not recovered and not np.array_equal(other, line_bgr):
-                        options.append(alternate)
-                    if alternate[1] < 0.92:
-                        options.append(
-                            self._greedy_decode_onnx(
-                                cv2.copyMakeBorder(
-                                    other, 5, 5, 0, 0, cv2.BORDER_REPLICATE
-                                )
-                            )
-                        )
-                # Prefer visually confident readings close to the consensus
-                # length. No model answer or marking key enters OCR.
-                median = max(1.0, float(np.median([len(t) for t, _ in options])))
-                decoded, conf = max(
-                    options,
-                    key=lambda item: (
-                        item[1] - 0.2 * abs(len(item[0]) - median) / median
-                    ),
-                )
+        readings = (
+            self._draft_lines(lines_bgr)
+            if fast_draft
+            else self._final_lines(lines_bgr, faint, recovered)
+        )
+        for decoded, conf in readings:
             if decoded:
                 transcribed.append(decoded)
                 confidences.append(conf)

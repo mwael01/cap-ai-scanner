@@ -189,6 +189,13 @@ function gradingTime(ms) {
 }
 
 function timing(item) {
+  if (Number.isFinite(item.grading_total_ms)) {
+    const total = "Total " + gradingTime(item.grading_total_ms);
+    return Number.isFinite(item.ai_ms) ? total + " · AI " + gradingTime(item.ai_ms) : total;
+  }
+  if (Number.isFinite(item.historical_elapsed_ms)) {
+    return "Elapsed " + gradingTime(item.historical_elapsed_ms) + " (archived)";
+  }
   if (Number.isFinite(item.ai_ms)) {
     const first = "AI " + gradingTime(item.ai_ms);
     return Number.isFinite(item.refinement_ms)

@@ -158,6 +158,17 @@ def _recover_radial_alignment(
     return best_fit, camera, distortion
 
 
+@lru_cache(maxsize=1)
+def _lens_maps(
+    size: tuple[int, int], matrix: tuple[float, ...], distortion: tuple[float, ...]
+) -> tuple[np.ndarray, np.ndarray]:
+    # Fixed-point maps use six bytes/pixel. Keep only the current camera profile.
+    camera = np.asarray(matrix, dtype=np.float64).reshape(3, 3)
+    return cv2.initUndistortRectifyMap(
+        camera, np.asarray(distortion), None, camera, size, cv2.CV_16SC2
+    )
+
+
 def warp_sheet(
     data: bytes,
     template: Template,
@@ -182,7 +193,15 @@ def warp_sheet(
             )
         camera_matrix = np.asarray(calibration.camera_matrix, dtype=np.float64)
         coefficients = np.asarray(calibration.distortion_coefficients, dtype=np.float64)
-        gray = cv2.undistort(gray, camera_matrix, coefficients)
+        if gray.size <= 1920 * 1080:
+            maps = _lens_maps(
+                (gray.shape[1], gray.shape[0]),
+                tuple(camera_matrix.ravel()),
+                tuple(coefficients),
+            )
+            gray = cv2.remap(gray, *maps, cv2.INTER_LINEAR)
+        else:
+            gray = cv2.undistort(gray, camera_matrix, coefficients)
         corners = tuple(
             item.reshape(1, 4, 2)
             for item in cv2.undistortPoints(

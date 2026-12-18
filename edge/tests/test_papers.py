@@ -557,9 +557,10 @@ class PaperTests(unittest.TestCase):
             score.assert_called_once()
             self.assertEqual(score.call_args.kwargs["page"], 3)
             self.assertFalse(worker.scored)
-            self.assertTrue(score.call_args.kwargs["fast_draft"])
-            self.assertTrue(worker.process_one(refine=True))
             self.assertFalse(score.call_args.kwargs["fast_draft"])
+            timing = self.store.active_scores([self.attempt])[self.attempt]
+            self.assertGreater(timing["grading_total_ms"], 0)
+            self.assertEqual(timing["grading_note"], "AI grade")
             self.assertFalse(worker.process_one(refine=True))
         state = self.store.submission_state(self.attempt)
         self.assertEqual(state["grading_status"], "final")
@@ -582,7 +583,8 @@ class PaperTests(unittest.TestCase):
                 answer["reference"]["criteria"], refs[answer["question_id"]]["criteria"]
             )
             self.assertEqual(answer["criterion_scores"][0]["score"], 0.5)
-        self.assertEqual(len(state["grading_revisions"]), 3)
+        # Objective revision followed by one complete written grade.
+        self.assertEqual(len(state["grading_revisions"]), 2)
         self.assertIsNotNone(state["grading_revisions"][-1]["finalized_at"])
         listed = self.store.list_submissions(10, None, exam["id"])["items"][0]
         self.assertEqual(listed["earned_points"], 11)

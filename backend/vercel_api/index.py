@@ -24,6 +24,9 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 assets = Path(__file__).resolve().parents[1] / "models"
 lock = threading.Lock()
 ready = False
+line_client = httpx.Client(
+    timeout=httpx.Timeout(4.0, connect=1.0), limits=httpx.Limits(keepalive_expiry=45)
+)
 
 
 def decode_remote(lines: list[np.ndarray]) -> list[tuple[str, float]]:
@@ -45,6 +48,34 @@ def decode_remote(lines: list[np.ndarray]) -> list[tuple[str, float]]:
     return [(str(t), float(c)) for t, c in response.json()]
 
 
+def check_remote(
+    lane: int, line: np.ndarray, other: np.ndarray | None, recovered: bool
+) -> tuple[str, float]:
+    shard = {"index": 0, "ocr1": 1, "ocr2": 2}[Path(__file__).stem] + 3 * lane
+
+    def encode(image: np.ndarray) -> str:
+        return base64.b64encode(cv2.imencode(".png", image)[1]).decode("ascii")
+
+    response = line_client.post(
+        f"https://cap-bio-inference.vercel.app/lines{shard}/check",
+        headers={"Authorization": "Bearer " + os.environ["SCANNER_KEY"]},
+        json={
+            "line": encode(line),
+            "other": None
+            if other is None
+            else "same"
+            if np.array_equal(line, other)
+            else encode(other),
+            "recovered": recovered,
+        },
+    )
+    response.raise_for_status()
+    text, confidence = response.json()
+    if not isinstance(text, str) or not 0 <= confidence <= 1:
+        raise ValueError("Invalid line response")
+    return text, confidence
+
+
 def load() -> None:
     global ready
     if ready:
@@ -58,12 +89,12 @@ def load() -> None:
             raise RuntimeError("Unexpected ONNX weights")
         return filename, response.content
 
+    line_only = Path(__file__).stem.startswith("lines")
+    manifest = json.loads((assets / "manifest.json").read_text())
+    if line_only:
+        manifest.pop("model.onnx", None)
     with ThreadPoolExecutor(3) as pool:
-        weights = dict(
-            pool.map(
-                download, json.loads((assets / "manifest.json").read_text()).items()
-            )
-        )
+        weights = dict(pool.map(download, manifest.items()))
     root = assets
     cfg = Settings(_env_file=None)
     ocr = HandwritingOCR(model_id=cfg.ocr_model_id, model_dir=root / "ocr")
@@ -76,8 +107,10 @@ def load() -> None:
         and os.getenv("VERCEL_ENV") == "production"
     ):
         ocr.parallel_decode = decode_remote
-    grader.load(weights=weights)
-    if ocr.mock_mode or grader.mock_mode:
+        ocr.parallel_line = check_remote
+    if not line_only:
+        grader.load(weights=weights)
+    if ocr.mock_mode or (not line_only and grader.mock_mode):
         raise RuntimeError("Model load failed")
     app.state.settings = cfg
     app.state.ocr = ocr
@@ -99,9 +132,7 @@ def authorize(request: Request) -> None:
 
 
 @app.post("/prepare")
-@app.post("/lines0/prepare")
-@app.post("/lines1/prepare")
-@app.post("/lines2/prepare")
+@app.post("/lines{shard}/prepare")
 @app.post("/ocr1/prepare")
 @app.post("/ocr2/prepare")
 def prepare(request: Request) -> dict:
@@ -109,6 +140,25 @@ def prepare(request: Request) -> dict:
     with lock:
         load()
     return health()
+
+
+@app.post("/lines{shard}/check")
+def check_line(request: Request, body: dict) -> tuple[str, float]:
+    authorize(request)
+
+    def image(value: str) -> np.ndarray:
+        raw = base64.b64decode(value, validate=True)
+        pixels = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if pixels is None:
+            raise HTTPException(422, "Invalid line")
+        return pixels
+
+    line = image(body["line"])
+    alt = body["other"]
+    other = None if alt is None else line if alt == "same" else image(alt)
+    with lock:
+        load()
+    return app.state.ocr.read_line(line, other, body["recovered"])
 
 
 @app.post("/lines0/decode")

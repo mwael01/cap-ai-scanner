@@ -6,6 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
 
@@ -52,7 +53,7 @@ class WrittenWorker:
     def start(self) -> None:
         if self.settings.heavy_api_key:
             self.client = httpx.Client(
-                limits=httpx.Limits(max_connections=6, keepalive_expiry=60)
+                limits=httpx.Limits(max_connections=12, keepalive_expiry=60)
             )
             self.thread.start()
             self.refiner.start()
@@ -105,7 +106,7 @@ class WrittenWorker:
                     client=self.client,
                     page=paper["page"],
                     page_crops=crops,
-                    fast_draft=True,
+                    fast_draft=False,
                     images=images,
                 )
                 self.pending[(sid, row["refs"])] = (
@@ -151,7 +152,7 @@ class WrittenWorker:
                 client=self.client,
                 page=paper["page"],
                 page_crops=crops,
-                fast_draft=True,
+                fast_draft=False,
             )
             for q in result["questions"]:
                 if len(self.scored) >= 64:
@@ -170,7 +171,7 @@ class WrittenWorker:
             if self.client and self.settings.heavy_api_key:
                 routes = inference_routes(self.settings)
                 if len(routes) == 3:
-                    routes += ("/lines0", "/lines1", "/lines2")
+                    routes += tuple(f"/lines{i}" for i in range(9))
                 urls = [
                     self.settings.heavy_api_url.rstrip("/") + route + "/prepare"
                     for route in routes
@@ -261,9 +262,10 @@ class WrittenWorker:
             first = ai_timing(previous).get("ai_ms") if refine else None
             answers = [a for a in previous if a["kind"] in ("mcq", "true_false")]
             refs = json.loads(job["refs"])
+            report = self.store.get_submission(sid)
             crops = {
                 c["id"]: c
-                for c in self.store.get_submission(sid)["grading"]["crops"]
+                for c in report["grading"]["crops"]
                 if c["kind"] in ("essay", "short_answer")
             }
             if set(refs) != set(crops):
@@ -301,7 +303,7 @@ class WrittenWorker:
                     sid,
                     {k: WrittenReference(**refs[k]) for k in ids[offset : offset + 4]},
                     client=self.client,
-                    fast_draft=not refine,
+                    fast_draft=False,
                 )
                 questions.extend(draft["questions"])
             for q in questions:
@@ -366,7 +368,7 @@ class WrittenWorker:
                                     for a in answers
                                 }
                             ),
-                            "AI grade" if refine else FIRST_PASS,
+                            "AI grade",
                             now,
                             None if flagged else now,
                         ),
@@ -382,11 +384,6 @@ class WrittenWorker:
                             sid,
                         ),
                     )
-                    if not refine:
-                        db.execute(
-                            "INSERT INTO written_jobs(base,refs) VALUES (?,?)",
-                            (rid, job["refs"]),
-                        )
                 db.execute("DELETE FROM written_jobs WHERE base=?", (job["base"],))
         except Exception as exc:
             logger.warning(
@@ -400,11 +397,24 @@ class WrittenWorker:
                     (time.time() + delay, job["base"]),
                 )
             return True
+        # Sample only after the final revision commits. A timing-write failure
+        # must never retry or replace the already committed grade.
+        if current and not refine and report.get("grading_started_at"):
+            finished = datetime.now(UTC)
+            try:
+                start = datetime.fromisoformat(report["grading_started_at"])
+                elapsed = round((finished - start).total_seconds() * 1000, 2)
+                if elapsed >= 0:
+                    with self.store.write() as db:
+                        db.execute(
+                            "INSERT INTO local_grade_timings VALUES (?,?)",
+                            (rid, elapsed),
+                        )
+            except Exception:
+                logger.warning("Unable to record elapsed grading time for {}", sid)
         if self.grade_changed:
             self.grade_changed()
         self.sync.request_sync()
-        if not refine:
-            self.refine_wake.set()
         return True
 
     def routes(self, app: FastAPI) -> None:

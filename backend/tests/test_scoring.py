@@ -41,6 +41,72 @@ def test_parallel_draft_keeps_line_order_and_recovers_missing_lines(
     assert ocr._draft_lines(lines) == list(map(decode, lines))
 
 
+def test_final_ocr_preserves_order_and_checks_only_uncertain_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ocr = HandwritingOCR(model_id="test", model_dir=Path("."), mock_mode=True)
+    lines = [np.full((8, 8, 3), i, dtype=np.uint8) for i in range(6)]
+    checked = []
+
+    def decode(line: np.ndarray) -> tuple[str, float]:
+        i = int(line[0, 0, 0])
+        if line.shape[0] > 8 or i == 255:
+            checked.append(i)
+            return "x", 0.99
+        return str(i), 0.6 if i == 2 else 0.98
+
+    def remote(lane: int, line: np.ndarray, other: np.ndarray | None, recovered: bool):
+        if lane == 0:
+            raise TimeoutError
+        return ocr.read_line(line, other, recovered)
+
+    monkeypatch.setattr(ocr, "_greedy_decode_onnx", decode)
+    ocr.parallel_line = remote
+    readings = ocr._final_lines(lines, lines, False)
+    assert [s for s, _ in readings] == ["0", "1", "x", "3", "4", "5"]
+    assert checked == [255, 2, 2]
+
+
+def test_ocr_disagreement_rechecks_alternate_crop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ocr = HandwritingOCR(model_id="test", model_dir=Path("."), mock_mode=True)
+    line = np.zeros((8, 8, 3), dtype=np.uint8)
+    alternate = np.ones_like(line)
+    calls = []
+
+    def decode(image: np.ndarray) -> tuple[str, float]:
+        calls.append(image)
+        if image is alternate:
+            return "water", 0.99
+        return ("water" if image.shape[0] > 8 else "waler"), 0.7
+
+    monkeypatch.setattr(ocr, "_greedy_decode_onnx", decode)
+    assert ocr.read_line(line, alternate, False) == ("water", 0.99)
+    assert calls[-1] is alternate
+    assert sum(image is line for image in calls) == 1
+
+
+def test_slow_primary_ocr_keeps_text_without_starting_optional_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ocr = HandwritingOCR(model_id="test", model_dir=Path("."), mock_mode=True)
+    line = np.zeros((8, 8, 3), dtype=np.uint8)
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(
+        "app.ml.ocr.time", SimpleNamespace(perf_counter=lambda: clock.now)
+    )
+
+    def decode(image: np.ndarray) -> tuple[str, float]:
+        assert image is line
+        clock.now += 2.0
+        return "water moves", 0.7
+
+    monkeypatch.setattr(ocr, "_greedy_decode_onnx", decode)
+    assert ocr.read_line(line, line, False) == ("water moves", 0.7)
+    assert clock.now == 2.0
+
+
 @pytest.mark.parametrize("eos", [2, [2]])
 def test_ocr_loads_exported_decoder_tokens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eos: int | list[int]

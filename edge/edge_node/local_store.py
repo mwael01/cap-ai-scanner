@@ -177,6 +177,10 @@ class LocalStore(
                     CREATE VIEW IF NOT EXISTS enabled_rubrics AS
                       SELECT id AS exam_id, refs_json AS refs FROM local_rubrics
                       WHERE refs_json!='{}';
+                    CREATE TABLE IF NOT EXISTS local_grade_timings(
+                      revision_id TEXT PRIMARY KEY
+                        REFERENCES local_grading_revisions(id) ON DELETE CASCADE,
+                      total_ms REAL NOT NULL CHECK(total_ms>=0));
                     CREATE TABLE IF NOT EXISTS written_jobs(
                       base TEXT PRIMARY KEY REFERENCES local_grading_revisions(id),
                       refs TEXT NOT NULL, attempts INTEGER DEFAULT 0,
@@ -453,12 +457,18 @@ version_number FROM local_exams
                 f"""
                 SELECT s.id,s.grading_status,r.earned_points,r.max_points,
                        CASE WHEN r.source='automated' THEN r.reason END grading_note,
+                       t.total_ms AS grading_total_ms,
+                       CASE WHEN previous.id IS NOT NULL AND t.total_ms IS NULL
+                         THEN (SELECT max(json_extract(p.report_json,'$.captured_at'))
+                               FROM local_paper_pages p WHERE p.attempt_ref=s.id)
+                       END last_page_at, r.finalized_at AS grade_saved_at,
                        r.answers_json, j.attempts AS ai_attempts,
                        w.exam_id IS NOT NULL AS has_rubric,
                        previous.answers_json AS first_answers
                 FROM local_submissions s
                 JOIN local_grading_revisions r ON r.id=s.active_grading_revision_ref
                 AND s.id=r.submission_ref
+                LEFT JOIN local_grade_timings t ON t.revision_id=r.id
                 LEFT JOIN written_jobs j ON j.base=r.id
                 LEFT JOIN enabled_rubrics w ON w.exam_id=r.exam_id
                 LEFT JOIN local_grading_revisions previous
@@ -475,6 +485,19 @@ version_number FROM local_exams
         for row in rows:
             item = dict(row)
             item.update(ai_timing(json.loads(item.pop("answers_json"))))
+            last_page = item.pop("last_page_at")
+            saved = item.pop("grade_saved_at")
+            if last_page and saved:
+                try:
+                    elapsed = datetime.fromisoformat(saved) - datetime.fromisoformat(
+                        last_page
+                    )
+                    if elapsed.total_seconds() >= 0:
+                        item["historical_elapsed_ms"] = round(
+                            elapsed.total_seconds() * 1000, 2
+                        )
+                except (TypeError, ValueError):
+                    pass  # Some legacy records have no comparable clock.
             first = item.pop("first_answers")
             if first and "ai_inference_ms" in item:
                 initial = ai_timing(json.loads(first)).get("ai_inference_ms")

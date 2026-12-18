@@ -336,6 +336,7 @@ def create_app(
                 image = captured_image or get_camera().capture(
                     preview=preview, sample=sample
                 )
+            grading_started_at = captured_at or datetime.now(UTC).isoformat()
             rotation = (
                 (
                     captured_rotation
@@ -464,6 +465,7 @@ def create_app(
                     report = {
                         **report,
                         "grading": graded.report,
+                        "grading_started_at": grading_started_at,
                         "processing_ms": round((perf_counter() - started) * 1000, 2),
                         "exam_id": exam["id"],
                         "student_id": grading_request.student_id,
